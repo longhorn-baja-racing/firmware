@@ -23,7 +23,8 @@ Setup: the Central and at least two sensor nodes on one bus, 120 ohm at both phy
 5. With every node on the bus, `lbr_decode.py serial PORT --cmd STAT`: the Central's line ends
    with `bus NN.N%`, the load it measured over the last second, counted like the plan (worst-case
    bit stuffing, about 46 % for the full car; `ctest -R plans -V` prints the plan per node). It
-   must stay under 50 %. `STAT` also lists any node expected but never heard as `MISSING`.
+   must stay under 50 %. (With CAN down, for example pins unset on a bare board, there is
+   no `bus` figure.) `STAT` also lists any node expected but never heard as `MISSING`.
 
 Pass: every node's frames decode at the Central, lost/found and bus-off recover with no reboot,
 load under 50 %.

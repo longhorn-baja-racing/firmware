@@ -9,6 +9,7 @@
 #include "lbr/wlink.h"
 #include "lbr/node_core.h"
 #include "lbr/nodes.h"
+#include "lbr/status.h"
 #include "lbr/version.h"
 #include "lbr_test.h"
 
@@ -488,11 +489,16 @@ static uint8_t s_disk[512 * 1024];
 static uint8_t s_q[64 * 1024];
 static uint8_t s_chunk[LBR_LOG_MAX_RECORD + 512];
 
-static void gw_rig_start(gw_rig_t *r)
+static void gw_rig_start_can(gw_rig_t *r, bool can_up, bool can_pins_unset)
 {
     lbr_gw_links_t links = {.usb = &r->usb, .lora = &r->lora, .cockpit = &r->cockpit};
-    lbr_gw_core_start(&r->core, &r->log, &links, true, false);
+    lbr_gw_core_start(&r->core, &r->log, &links, can_up, can_pins_unset);
     lbr_gw_core_slot_start(&r->core, 0);
+}
+
+static void gw_rig_start(gw_rig_t *r)
+{
+    gw_rig_start_can(r, true, false);
 }
 
 static void gw_rig_setup(gw_rig_t *r)
@@ -545,6 +551,7 @@ static void gw_rig_setup(gw_rig_t *r)
         .reset_reason = LBR_RESET_POWER_ON,
         .boot_count   = 3,
         .epoch        = 0x2345,
+        .can_bitrate  = 500000,
         .config_valid = true,
         .config_text  = "node=central\n",
         .acq          = &r->acq,
@@ -782,6 +789,39 @@ static void test_gw_node_lost_and_lora(void)
     CHECK((h.flags & LBR_HF_SD_PRESENT) == 0);
 }
 
+/* The measured bus load counts only frames that reached the bus: none while
+ * the driver refuses them, and no figure at all without a running bus (a
+ * bare bench board), even though the Central still logs its own frames. */
+static void test_gw_bus_load(void)
+{
+    static gw_rig_t     r;
+    lbr_health_record_t h;
+    char                buf[1024];
+
+    gw_rig_init(&r);
+    lbr_gw_core_heartbeat(&r.core, &h);
+    CHECK(r.core.bus_load_permille != LBR_STATUS_LOAD_UNKNOWN);
+    CHECK(r.core.bus_load_permille > 0u); /* our own heartbeat frames went out */
+    CHECK(lbr_gw_core_status(&r.core, NULL, buf, sizeof buf) > 0);
+    CHECK(strstr(buf, " bus ") != NULL);
+
+    r.fake.can.running = false; /* the driver refuses every frame */
+    lbr_gw_core_heartbeat(&r.core, &h);
+    lbr_gw_core_heartbeat(&r.core, &h);
+    CHECK_EQ_U(r.core.bus_load_permille, 0u);
+
+    gw_rig_setup(&r);
+    gw_rig_start_can(&r, false, true); /* CAN pins unset */
+    int own_before = logged_frames(&r, true);
+    lbr_gw_core_heartbeat(&r.core, &h);
+    CHECK_EQ_U(h.state, LBR_NODE_FAULT);
+    CHECK(logged_frames(&r, true) > own_before); /* still logged */
+    CHECK_EQ_U(r.core.bus_load_permille, LBR_STATUS_LOAD_UNKNOWN);
+    CHECK(lbr_gw_core_status(&r.core, NULL, buf, sizeof buf) > 0);
+    CHECK(strstr(buf, "central FAULT") != NULL);
+    CHECK(strstr(buf, " bus ") == NULL);
+}
+
 /* Events raised before start (driver init, config checks) are held and go
  * out right after BOOT, with the time they happened, never lost. */
 static void test_early_events(void)
@@ -829,6 +869,7 @@ int main(void)
     RUN(test_gw_time_sync);
     RUN(test_gw_cockpit_link);
     RUN(test_gw_node_lost_and_lora);
+    RUN(test_gw_bus_load);
     RUN(test_early_events);
     TEST_MAIN_END();
 }

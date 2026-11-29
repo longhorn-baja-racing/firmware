@@ -12,6 +12,7 @@
  * clock, so the edge's own jitter is a few microseconds, not an RTOS tick.
  */
 
+#if CONFIG_LBR_SYNC_PROBE_GPIO >= 0
 static const char *TAG = "lbr_probe";
 
 #define PULSE_US    100u
@@ -42,6 +43,7 @@ static void probe_task(void *arg)
         gpio_set_level(pin, 0);
     }
 }
+#endif
 
 void lbr_sync_probe_start(void)
 {
