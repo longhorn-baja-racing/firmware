@@ -153,6 +153,7 @@ typedef struct {
     atomic_uint   overruns;
     atomic_uint   out_of_range;
     atomic_uint   cockpit_sent;
+    atomic_uint   tasks_failed; /* optional tasks that could not start: DEGRADED */
     atomic_ullong last_sample_us;
 } lbr_gw_core_t;
 
@@ -214,6 +215,11 @@ void lbr_gw_core_command(lbr_gw_core_t *c, uint8_t code, const uint8_t args[7]);
  * record it like any other. false, and nothing logged, if CAN is down or the
  * TX queue had no room: the caller retries. */
 bool lbr_gw_core_send(lbr_gw_core_t *c, const lbr_can_frame_t *f);
+
+/* The platform could not start one of the Central's optional tasks (live
+ * stream, car logic, cockpit, LoRa; usually out of memory): said in the log
+ * and the Central reports DEGRADED from the next heartbeat on. */
+void lbr_gw_core_task_failed(lbr_gw_core_t *c, const char *task);
 
 /* Status text for the links (STAT, HTTP, BLE). */
 size_t lbr_gw_core_status(lbr_gw_core_t *c, const char *log_name, char *buf, size_t cap);

@@ -469,6 +469,13 @@ static void bind_cockpit_link(void)
     }
 }
 
+static void start_optional(void (*fn)(void *), const char *name, uint32_t stack, unsigned prio)
+{
+    if (xTaskCreate(fn, name, stack, NULL, prio, NULL) != pdPASS) {
+        lbr_gw_core_task_failed(&s_core, name);
+    }
+}
+
 static void start_slots(void)
 {
     for (size_t i = 0; i < s_app->plan->n_slots; i++) {
@@ -608,20 +615,22 @@ void lbr_central_main(const lbr_central_app_t *app)
     lbr_gw_core_start(&s_core, s_log, &links, can_rc == LBR_CAN_OK,
                       can_rc == LBR_CAN_ERR_PINS_UNSET);
 
+    /* The tasks the Central cannot run without come first, while memory is
+     * there; the board restarts if one cannot start. The rest only degrade. */
     if (s_core.can_up) {
-        xTaskCreate(rx_task, "gw_rx", 4096, NULL, RX_TASK_PRIO, NULL);
-        xTaskCreate(sync_task, "gw_sync", 4096, NULL, SYNC_TASK_PRIO, NULL);
+        lbr_task_start_essential(rx_task, "gw_rx", 4096, NULL, RX_TASK_PRIO);
+        lbr_task_start_essential(sync_task, "gw_sync", 4096, NULL, SYNC_TASK_PRIO);
     }
+    lbr_task_start_essential(health_task, "gw_health", 4096, NULL, HEALTH_TASK_PRIO);
     start_slots();
     if (links.cockpit != NULL) {
-        xTaskCreate(cockpit_task, "gw_cockpit", 6144, NULL, COCKPIT_TASK_PRIO, NULL);
+        start_optional(cockpit_task, "gw_cockpit", 6144, COCKPIT_TASK_PRIO);
     }
     if (links.lora != NULL) {
-        xTaskCreate(lora_task, "gw_lora", 4096, NULL, LORA_TASK_PRIO, NULL);
+        start_optional(lora_task, "gw_lora", 4096, LORA_TASK_PRIO);
     }
-    xTaskCreate(stream_task, "gw_stream", 4096, NULL, STREAM_TASK_PRIO, NULL);
-    xTaskCreate(logic_task, "gw_logic", 4096, NULL, LOGIC_TASK_PRIO, NULL);
-    xTaskCreate(health_task, "gw_health", 4096, NULL, HEALTH_TASK_PRIO, NULL);
+    start_optional(stream_task, "gw_stream", 4096, STREAM_TASK_PRIO);
+    start_optional(logic_task, "gw_logic", 4096, LOGIC_TASK_PRIO);
     lbr_sync_probe_start(); /* bench aid; off unless CONFIG_LBR_SYNC_PROBE_GPIO is set */
 
     /* Reaching here means the image boots and its services start: confirm it

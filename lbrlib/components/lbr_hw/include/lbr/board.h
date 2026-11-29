@@ -47,6 +47,19 @@ void lbr_time_get_servo(lbr_time_servo_t *out);
 void lbr_sync_probe_start(void);
 
 /* ------------------------------------------------------------------------ */
+/* Tasks                                                                     */
+
+/*
+ * Start a task the board cannot run without (heartbeat, CAN receive, time
+ * sync). If it cannot be created (not enough memory), the board says so on
+ * the console and restarts 5 s later instead of running on without it: the
+ * next boot's BOOT event reports the PANIC reset, and an image that never
+ * gets its tasks running is never confirmed, so an update to it rolls back.
+ */
+void lbr_task_start_essential(void (*fn)(void *), const char *name, uint32_t stack_bytes, void *arg,
+                              unsigned prio);
+
+/* ------------------------------------------------------------------------ */
 /* Boot                                                                      */
 
 /* Reset reason of the current boot, mapped to lbr_reset_reason_t. */

@@ -70,7 +70,8 @@ static void build_health(lbr_gw_core_t *c, lbr_health_record_t *h, uint8_t *err_
     lbr_node_state_t state = LBR_NODE_RUN;
     if (!c->can_up) {
         state = LBR_NODE_FAULT;
-    } else if (!log_open || !cs.running || !c->boot.config_valid || sensor_ok != all_sensors) {
+    } else if (!log_open || !cs.running || !c->boot.config_valid || sensor_ok != all_sensors ||
+               atomic_load(&c->tasks_failed) != 0) {
         state = LBR_NODE_DEGRADED; /* no authoritative log is the worst case short of no bus */
     }
 

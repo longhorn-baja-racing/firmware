@@ -280,7 +280,9 @@ static esp_err_t h_ota(httpd_req_t *req)
     ESP_LOGW(TAG, "OTA image accepted into %s; restarting", part->label);
     httpd_resp_sendstr(req, "ok: rebooting into the new image\n");
     /* Room for the log hook and ESP_LOG formatting on the way down. */
-    xTaskCreate(reboot_task, "lbr_reboot", 4096, NULL, 1, NULL);
+    if (xTaskCreate(reboot_task, "lbr_reboot", 4096, NULL, 1, NULL) != pdPASS) {
+        reboot_task(NULL); /* no memory for a task: restart from this one */
+    }
     return ESP_OK;
 }
 
