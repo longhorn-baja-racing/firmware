@@ -822,6 +822,25 @@ static void test_gw_bus_load(void)
     CHECK(strstr(buf, " bus ") == NULL);
 }
 
+/* An optional task the platform could not start (out of memory) is said in
+ * the log and keeps the Central DEGRADED: never a silent RUN without it. */
+static void test_gw_task_failed(void)
+{
+    static gw_rig_t     r;
+    lbr_health_record_t h;
+    gw_rig_init(&r);
+    r.core.links.cockpit = NULL; /* no cockpit link to judge in this test */
+    lbr_gw_core_heartbeat(&r.core, &h);
+    CHECK_EQ_U(h.state, LBR_NODE_RUN);
+
+    lbr_gw_core_task_failed(&r.core, "gw_stream");
+    CHECK(strstr(r.fake.last_log, "gw_stream") != NULL);
+    lbr_gw_core_heartbeat(&r.core, &h);
+    CHECK_EQ_U(h.state, LBR_NODE_DEGRADED);
+    lbr_gw_core_heartbeat(&r.core, &h);
+    CHECK_EQ_U(h.state, LBR_NODE_DEGRADED); /* stays: the task never comes back */
+}
+
 /* Events raised before start (driver init, config checks) are held and go
  * out right after BOOT, with the time they happened, never lost. */
 static void test_early_events(void)
@@ -870,6 +889,7 @@ int main(void)
     RUN(test_gw_cockpit_link);
     RUN(test_gw_node_lost_and_lora);
     RUN(test_gw_bus_load);
+    RUN(test_gw_task_failed);
     RUN(test_early_events);
     TEST_MAIN_END();
 }

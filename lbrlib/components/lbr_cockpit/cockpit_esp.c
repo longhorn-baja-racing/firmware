@@ -141,11 +141,15 @@ void lbr_cockpit_main(const lbr_cockpit_app_t *app)
     for (size_t i = 0; i < s_cfg.n_acq; i++) {
         char name[16];
         snprintf(name, sizeof name, "acq_%u", (unsigned)i);
-        xTaskCreate(acq_task, name, 4096, (void *)(uintptr_t)i, ACQ_TASK_PRIO, NULL);
+        if (xTaskCreate(acq_task, name, 4096, (void *)(uintptr_t)i, ACQ_TASK_PRIO, NULL) !=
+            pdPASS) {
+            ESP_LOGE(TAG, "cannot start %s: its values stay missing", s_cfg.acq[i].sensor->name);
+        }
     }
     if (app->display != NULL && app->display->render != NULL) {
-        xTaskCreate(display_task, "cockpit_display", 4096, (void *)app->display, DISPLAY_TASK_PRIO,
-                    NULL);
+        /* The display is the cockpit's job: restart rather than run blank. */
+        lbr_task_start_essential(display_task, "cockpit_display", 4096, (void *)app->display,
+                                 DISPLAY_TASK_PRIO);
     } else {
         ESP_LOGW(TAG, "no display driver: the cockpit only reports its battery");
     }

@@ -5,7 +5,11 @@
 #include "lbr/health.h"
 
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /*
  * Boot bookkeeping that survives software resets (RTC slow memory, not
@@ -70,4 +74,25 @@ void lbr_board_print_mark(void)
             fflush(stdout);
             return;
     }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Essential tasks (lbr/board.h)                                             */
+
+#define RESTART_PAUSE_MS 5000u
+
+void lbr_task_start_essential(void (*fn)(void *), const char *name, uint32_t stack_bytes, void *arg,
+                              unsigned prio)
+{
+    if (xTaskCreate(fn, name, stack_bytes, arg, prio, NULL) == pdPASS) {
+        return;
+    }
+    static char why[96];
+    snprintf(why, sizeof why, "cannot start task %s: %u bytes of internal RAM free", name,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    ESP_LOGE("lbr_task", "%s; restarting in %u s", why, RESTART_PAUSE_MS / 1000u);
+    /* The failure repeats on every boot: pause so the board restarts every few
+     * seconds, not in a tight loop that opens a new SD session each time. */
+    vTaskDelay(pdMS_TO_TICKS(RESTART_PAUSE_MS));
+    esp_system_abort(why);
 }

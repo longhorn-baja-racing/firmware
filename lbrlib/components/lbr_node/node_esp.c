@@ -321,9 +321,9 @@ void lbr_node_run(const lbr_node_config_t *cfg)
     }
 
     if (s_core.can_up) {
-        xTaskCreate(rx_task, "lbr_rx", 4096, NULL, RX_TASK_PRIO, NULL);
+        lbr_task_start_essential(rx_task, "lbr_rx", 4096, NULL, RX_TASK_PRIO);
     }
-    xTaskCreate(health_task, "lbr_health", 4096, NULL, HEALTH_TASK_PRIO, NULL);
+    lbr_task_start_essential(health_task, "lbr_health", 4096, NULL, HEALTH_TASK_PRIO);
     lbr_sync_probe_start(); /* bench aid; off unless CONFIG_LBR_SYNC_PROBE_GPIO is set */
 
     for (;;) {

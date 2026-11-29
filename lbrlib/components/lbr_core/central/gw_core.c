@@ -130,6 +130,12 @@ static void handle_frame(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t t_
     }
 }
 
+void lbr_gw_core_task_failed(lbr_gw_core_t *c, const char *task)
+{
+    atomic_fetch_add(&c->tasks_failed, 1);
+    gw_say(c, LBR_LOG_LVL_ERROR, "task %s not started (out of memory?): Central DEGRADED", task);
+}
+
 /* Transmit one of our own frames and record it like any other. */
 void gw_tx(lbr_gw_core_t *c, const lbr_can_frame_t *f)
 {
