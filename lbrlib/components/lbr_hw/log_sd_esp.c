@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -26,6 +27,25 @@ static const char *TAG = "lbr_sd";
 
 static sdmmc_card_t *s_card;
 static bool          s_spi_bus_ready;
+
+/* The mount is retried every few seconds while there is no card. An unchanged
+ * failure is said again only this often, so the log text stays readable and a
+ * viewer who connects later still sees why there is no log. */
+#define SAY_AGAIN_US (60 * 1000 * 1000LL)
+static esp_err_t s_mount_fail = ESP_OK; /* the last mount failure said */
+static int64_t   s_mount_fail_said_us;  /* when (esp_timer), 0 = never */
+
+static bool say_again(esp_err_t err)
+{
+    int64_t now = esp_timer_get_time();
+    if (err == s_mount_fail && s_mount_fail_said_us != 0 &&
+        now - s_mount_fail_said_us < SAY_AGAIN_US) {
+        return false;
+    }
+    s_mount_fail         = err;
+    s_mount_fail_said_us = now > 0 ? now : 1;
+    return true;
+}
 
 /*
  * Mount state lock (recursive). The writer may unmount a failing card while
@@ -90,7 +110,9 @@ static lbr_sd_err_t lbr_sd_mount_locked(void)
 #if CONFIG_LBR_SD_BUS_SPI
     if (CONFIG_LBR_SD_SPI_MOSI_GPIO < 0 || CONFIG_LBR_SD_SPI_MISO_GPIO < 0 ||
         CONFIG_LBR_SD_SPI_SCLK_GPIO < 0 || CONFIG_LBR_SD_SPI_CS_GPIO < 0) {
-        ESP_LOGE(TAG, "SD SPI pins not configured (CONFIG_LBR_SD_SPI_* are TBD)");
+        if (say_again(ESP_ERR_INVALID_ARG)) {
+            ESP_LOGE(TAG, "SD SPI pins not configured (CONFIG_LBR_SD_SPI_* are TBD)");
+        }
         return LBR_SD_ERR_PINS_UNSET;
     }
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
@@ -108,7 +130,9 @@ static lbr_sd_err_t lbr_sd_mount_locked(void)
             err = ESP_OK; /* bus shared with the LoRa radio (ESP32-C5), already up */
         }
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "spi_bus_initialize: %s", esp_err_to_name(err));
+            if (say_again(err)) {
+                ESP_LOGE(TAG, "spi_bus_initialize: %s", esp_err_to_name(err));
+            }
             return LBR_SD_ERR_MOUNT;
         }
         s_spi_bus_ready = true;
@@ -128,7 +152,9 @@ static lbr_sd_err_t lbr_sd_mount_locked(void)
 #endif
 
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "mount failed: %s (no card?)", esp_err_to_name(err));
+        if (say_again(err)) {
+            ESP_LOGW(TAG, "mount failed: %s (no card?)", esp_err_to_name(err));
+        }
         s_card = NULL;
         return LBR_SD_ERR_MOUNT;
     }
@@ -137,6 +163,7 @@ static lbr_sd_err_t lbr_sd_mount_locked(void)
         lbr_sd_unmount();
         return LBR_SD_ERR_FILE;
     }
+    s_mount_fail_said_us = 0; /* mounted: the next failure is news again */
     ESP_LOGI(TAG, "mounted %s, %llu MiB", s_card->cid.name,
              (unsigned long long)s_card->csd.capacity * s_card->csd.sector_size / (1024 * 1024));
     return LBR_SD_OK;

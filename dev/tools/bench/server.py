@@ -16,6 +16,7 @@ import os
 import queue
 import re
 import shlex
+import signal
 import struct
 import subprocess
 import sys
@@ -126,10 +127,26 @@ class Jobs:
         return job["id"]
 
     def cancel(self):
+        """Stop the running job and everything it started (idf.py, ninja, the
+        compilers, esptool): the job runs in its own process group."""
         with self.lock:
             job = self.current
-        if job and job.get("proc"):
-            job["proc"].terminate()
+        proc = job.get("proc") if job else None
+        if proc is None:
+            return
+        job["cancelled"] = True
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+
+        def kill_later():
+            time.sleep(5)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # anything that ignored SIGTERM
+            except ProcessLookupError:
+                pass
+        threading.Thread(target=kill_later, daemon=True).start()
 
     def _line(self, job, text, cr=False):
         job["lines"].append(text)
@@ -137,16 +154,36 @@ class Jobs:
 
     def _run(self, job, on_done):
         resume = None
-        if job["port"] and self.monitor.port == job["port"]:
-            resume = job["port"]
-            self.monitor.stop()  # one user per serial port
+        try:
+            if job["port"] and self.monitor.port == job["port"]:
+                resume = job["port"]
+                self.monitor.stop()  # one user per serial port
+            self._execute(job)
+            if on_done:
+                on_done(job)
+        except Exception as e:  # never leave the tool stuck "busy"
+            job["rc"] = job["rc"] if job["rc"] is not None else -1
+            self._line(job, "bench tool error: %r" % e)
+        finally:
+            job.pop("proc", None)
+            with self.lock:
+                self.current = None
+                self.history.appendleft({k: job[k] for k in ("id", "title", "rc", "started")})
+            if job.get("cancelled"):
+                self._line(job, "stopped")
+            self.hub.send({"type": "job_end", "id": job["id"], "rc": job["rc"],
+                           "title": job["title"], "cancelled": bool(job.get("cancelled"))})
+            if resume:
+                self.monitor.start(resume)
+
+    def _execute(self, job):
         self.hub.send({"type": "job_start", "id": job["id"], "title": job["title"]})
         self._line(job, "$ " + " ".join(job["argv"]))
         env = dict(os.environ, PYTHONUNBUFFERED="1")
         try:
             proc = subprocess.Popen(["bash", "-c", shell_line(job["argv"])], cwd=ROOT, env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT)
+                                    stderr=subprocess.STDOUT, start_new_session=True)
             job["proc"] = proc
             buf = b""
             while True:
@@ -169,15 +206,6 @@ class Jobs:
         except OSError as e:
             self._line(job, "cannot run: %s" % e)
             job["rc"] = -1
-        job.pop("proc", None)
-        with self.lock:
-            self.current = None
-            self.history.appendleft({k: job[k] for k in ("id", "title", "rc", "started")})
-        self.hub.send({"type": "job_end", "id": job["id"], "rc": job["rc"], "title": job["title"]})
-        if on_done:
-            on_done(job)
-        if resume:
-            self.monitor.start(resume)
 
 
 # --------------------------------------------------------------------------
@@ -284,11 +312,28 @@ class Monitor:
             return
         with self.lock:
             self.ser, self.status = ser, "listening"
+        try:
+            self._loop(ser, serial)
+        except Exception as e:  # a bug here must show, not freeze the page on "connected"
+            with self.lock:
+                self.status, self.error = "error", "monitor stopped: %r" % e
+        finally:
+            ser.close()
+            with self.lock:
+                self.ser = None
+                if self.file_op and self.file_op["kind"] == "dump":
+                    self._file_done("the connection closed")
+                self.file_op = None
+                if self.status != "error":
+                    self.status = "off"
+            self.push(force=True)
+
+    def _loop(self, ser, serial):
         dec = lbr_decode.BusDecoder(self.cat)
         buf, next_stat, next_push = b"", 0.0, 0.0
-        try:
-            while not self.stop_flag.is_set():
-                now = time.monotonic()
+        while not self.stop_flag.is_set():
+            now = time.monotonic()
+            try:
                 try:
                     while True:
                         ser.write((self.cmd_q.get_nowait() + "\n").encode("ascii"))
@@ -298,41 +343,33 @@ class Monitor:
                 if now >= next_stat and not dumping:
                     ser.write(b"STAT\n")
                     next_stat = now + STAT_PERIOD_S
-                try:
-                    data = ser.read(8192)
-                except (serial.SerialException, OSError) as e:
-                    with self.lock:
-                        self.status, self.error = "error", "port lost: %s" % e
-                    break
-                if data:
-                    buf += data
-                    *frames, buf = buf.split(b"\0")
-                    for fr in frames:
-                        if fr:
-                            self._frame(dec, fr)
-                    if len(buf) > 65536:
-                        buf = b""  # no delimiter in 64 KB: not our link
+                data = ser.read(8192)
+            except (serial.SerialException, OSError) as e:
                 with self.lock:
-                    if self.status == "listening" and self.packets:
-                        self.status = "connected"
-                    silent = self.last_packet and now - self.last_packet > 3
-                    if self.status == "connected" and silent:
-                        self.status = "silent"
-                        self.dirty = True
-                    elif self.status == "silent" and not silent:
-                        self.status = "connected"
-                        self.dirty = True
-                    self._file_timeout(now)
-                if now >= next_push:
-                    self.push()
-                    next_push = now + PUSH_PERIOD_S
-        finally:
-            ser.close()
+                    self.status, self.error = "error", "port lost (unplugged?): %s" % e
+                return
+            if data:
+                buf += data
+                *frames, buf = buf.split(b"\0")
+                for fr in frames:
+                    if fr:
+                        self._frame(dec, fr)
+                if len(buf) > 65536:
+                    buf = b""  # no delimiter in 64 KB: not our link
             with self.lock:
-                self.ser = None
-                if self.status != "error":
-                    self.status = "off"
-            self.push(force=True)
+                if self.status == "listening" and self.packets:
+                    self.status = "connected"
+                silent = self.last_packet and now - self.last_packet > 3
+                if self.status == "connected" and silent:
+                    self.status = "silent"
+                    self.dirty = True
+                elif self.status == "silent" and not silent:
+                    self.status = "connected"
+                    self.dirty = True
+                self._file_timeout(now)
+            if now >= next_push:
+                self.push()
+                next_push = now + PUSH_PERIOD_S
 
     def _frame(self, dec, fr):
         try:
@@ -661,10 +698,42 @@ class App:
         raise ValueError("unknown job %s" % kind)
 
 
-def make_handler(app):
+def make_handler(app, port):
+    allowed_hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
+
+        def host_ok(self):
+            """Refuse requests for any other host name (DNS rebinding: a web page
+            whose name points at 127.0.0.1 must not drive the tool)."""
+            if self.headers.get("Host") in allowed_hosts:
+                return True
+            self.send_body(403, b"bench tool: use http://127.0.0.1:%d/" % port, "text/plain")
+            return False
+
+        def do_GET(self):
+            if not self.host_ok():
+                return
+            try:
+                self.get()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as e:
+                sys.stderr.write("GET %s failed: %r\n" % (self.path, e))
+                self.send_json({"error": "bench tool error: %r" % e}, 500)
+
+        def do_POST(self):
+            if not self.host_ok():
+                return
+            try:
+                self.post()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as e:
+                sys.stderr.write("POST %s failed: %r\n" % (self.path, e))
+                self.send_json({"error": "bench tool error: %r" % e}, 500)
 
         def send_body(self, code, body, ctype):
             self.send_response(code)
@@ -677,7 +746,7 @@ def make_handler(app):
         def send_json(self, obj, code=200):
             self.send_body(code, json.dumps(obj).encode(), "application/json")
 
-        def do_GET(self):
+        def get(self):
             url = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(url.query)
             if url.path in ("/", "/index.html"):
@@ -729,10 +798,10 @@ def make_handler(app):
                 return
             self.send_error(404)
 
-        def do_POST(self):
+        def post(self):
             # Same-origin requests only: a page on another site must not drive the tool.
             origin = self.headers.get("Origin")
-            if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
+            if origin and urllib.parse.urlparse(origin).netloc not in allowed_hosts:
                 return self.send_json({"error": "cross-origin request refused"}, 403)
             n = int(self.headers.get("Content-Length", "0"))
             try:
@@ -798,7 +867,7 @@ def export_csv(cat, name):
 
 def serve(port):
     app = App()
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, port))
     server.daemon_threads = True
     print("LBR bench tool: http://127.0.0.1:%d/  (Ctrl+C to stop)" % port, flush=True)
     try:

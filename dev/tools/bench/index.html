@@ -225,6 +225,14 @@ input.filter { width: 220px; }
 
 <script>
 "use strict";
+// Script errors show in the output panel (and stay in window.pageErrors for tests).
+window.pageErrors = [];
+function pageError(text) {
+  window.pageErrors.push(text);
+  try { addLine("page error: " + text, false); } catch (e) { /* before the console exists */ }
+}
+window.addEventListener("error", (e) => pageError((e.message || "error") + (e.lineno ? " (line " + e.lineno + ")" : "")));
+window.addEventListener("unhandledrejection", (e) => pageError("unhandled: " + (e.reason && e.reason.message || e.reason)));
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
   (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -461,6 +469,10 @@ function renderSettings() {
     html += "</fieldset>";
   }
   body.innerHTML = html;
+  body.querySelectorAll("[data-clear]").forEach((el) => el.addEventListener("change", () => {
+    if (el.checked) edits[el.dataset.clear] = ""; else delete edits[el.dataset.clear];
+    renderSettings();
+  }));
   body.querySelectorAll("[data-set]").forEach((el) => {
     const ev = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
     el.addEventListener(ev, () => onEdit(el));
@@ -478,8 +490,11 @@ function fieldHtml(it) {
     input = `<label><input type="checkbox" data-set="${esc(it.name)}" ${current(it) ? "checked" : ""}> on</label>`;
   } else if (it.secret) {
     const st = it.is_set ? `set (${it.length} characters)` : "not set";
-    input = `<input type="password" autocomplete="new-password" data-set="${esc(it.name)}"
-      placeholder="${esc(st)}: type a new one to replace it" value="${esc(edits[it.name] || "")}">`;
+    const clearing = edits[it.name] === "";
+    input = `<input type="password" autocomplete="new-password" data-set="${esc(it.name)}" ${clearing ? "disabled" : ""}
+      placeholder="${esc(st)}: type a new one to replace it" value="${esc(edits[it.name] || "")}">` +
+      (it.is_set ? `<label class="muted"><input type="checkbox" data-clear="${esc(it.name)}" ${clearing ? "checked" : ""}>
+        clear it${it.name === "LBR_WIFI_PASSWORD" ? " (turns WiFi off)" : ""}</label>` : "");
   } else if (it.type === "int") {
     const r = it.range ? `min="${it.range[0]}" max="${it.range[1]}"` : "";
     input = `<input type="number" ${r} data-set="${esc(it.name)}" value="${esc(current(it))}">`;
@@ -585,7 +600,9 @@ function renderHealth() {
         "CAN is not running on the Central (CAN pins unset, or the bus failed to start): no nodes can be heard" :
         "no nodes heard on CAN"}</td></tr>`;
 
-  feed("events", (m.events || []).map((e) => `<span class="t">${clock(e.t)}</span> <span class="${e.kind === "FAULT" ? "bad" : "ok"}">${esc(e.kind)}</span> ${esc(e.node)} ${esc(e.text)}`));
+  feed("events", (m.events || []).length ? m.events.map((e) => `<span class="t">${clock(e.t)}</span> <span class="${e.kind === "FAULT" ? "bad" : "ok"}">${esc(e.kind)}</span> ${esc(e.node)} ${esc(e.text)}`) :
+    [`<span class="t">none since connecting. Events are sent once, when they happen; the cards above show
+the Central's state now${c && c.state === "FAULT" ? " (FAULT)" : ""}. Reset the board to see its boot events.</span>`]);
   feed("texts", (m.texts || []).map((x) => `<span class="t">${clock(x.t)}</span> <span class="${/^E \(/.test(x.text) ? "bad" : /^W \(/.test(x.text) ? "warn" : ""}">${esc(x.text)}</span>`));
 
   const f = $("val-filter").value.trim().toLowerCase();
@@ -661,7 +678,8 @@ function connect() {
     if (m.type === "job_line") addLine(m.text, m.cr);
     else if (m.type === "job_start") { out.textContent = ""; lastCr = false; $("job-title").textContent = m.title; $("job-rc").innerHTML = '<span class="pill info">running</span>'; refresh(); }
     else if (m.type === "job_end") {
-      $("job-rc").innerHTML = m.rc === 0 ? '<span class="pill ok">done</span>' : `<span class="pill bad">failed (${m.rc})</span>`;
+      $("job-rc").innerHTML = m.cancelled ? '<span class="pill warn">stopped</span>' : m.rc === 0 ?
+        '<span class="pill ok">done</span>' : `<span class="pill bad">failed (${m.rc})</span>`;
       refresh().then(() => { if ($("page-settings").classList.contains("show")) loadSettings(); });
     } else if (m.type === "monitor") { MON = m.data; if (S) { renderHeader(); renderHealth(); renderLogs(); } }
     else if (m.type === "log_done") {
