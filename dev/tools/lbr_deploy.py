@@ -4,12 +4,15 @@
   central, cockpit         USB cable to that board        (lbr_deploy.py usb ...)
   the nine CAN nodes       over CAN, through the Central  (lbr_deploy.py can ...)
   any board, first time    USB cable to that board        (lbr_deploy.py usb ...)
+  bench boards             USB (central_s3: the Central on an ESP32-S3 dev board)
+
+The same steps in a browser: python3 dev/tools/lbr_bench.py
 
 Commands:
   lbr_deploy.py list
       every target, its board, and how it is updated
   lbr_deploy.py build [TARGET ...]
-      build images (default: all targets) with each node's own sdkconfig
+      build images (default: every car target) with each node's own sdkconfig
   lbr_deploy.py menuconfig TARGET
       edit a target's settings (pins, inputs) in the config its builds use
   lbr_deploy.py usb TARGET --port PORT
@@ -63,8 +66,16 @@ TARGETS = {
     "corner_bl":    ("corner", "bl", "Mini ESP32-C5", "can"),
     "corner_br":    ("corner", "br", "Mini ESP32-C5", "can"),
     "cockpit":      ("cockpit", None, "ESP32-C5", "usb"),
+    "central_s3":   ("central", None, "ESP32-S3 bench", "usb"),
 }
 CAN_TARGETS = [t for t, v in TARGETS.items() if v[3] == "can"]
+
+# Bench targets: a car app built for a dev board on the bench, never for the car.
+# target -> (chip, settings overlay). Own build directory and sdkconfig.<target>.
+BENCH = {
+    "central_s3": ("esp32s3", os.path.join(HERE, "bench", "central_s3.defaults")),
+}
+CAR_TARGETS = [t for t in TARGETS if t not in BENCH]
 
 CHUNK = 448        # image bytes per DATA line (LBR_UPD_LINE_DATA_MAX)
 FRAME_BYTES = 7    # image bytes per CAN frame
@@ -80,8 +91,12 @@ def die(msg):
 
 
 def target_paths(target):
+    """(project, build dir, sdkconfig or None = the project's own, overlay or None)."""
     app, pos, _, _ = TARGETS[target]
     proj = os.path.join(NODES, app)
+    if target in BENCH:
+        return (proj, os.path.join(proj, "build-" + target), os.path.join(proj, "sdkconfig." + target),
+                BENCH[target][1])
     if pos is None:
         return proj, os.path.join(proj, "build"), None, None
     return (proj, os.path.join(proj, "build-" + target), os.path.join(proj, "sdkconfig." + target),
@@ -96,6 +111,8 @@ def idf_cmd(target, *action):
            "-B", build]
     if sdkconfig:
         cmd += ["-DSDKCONFIG=" + sdkconfig, "-DLBR_SDKCONFIG_EXTRA=" + overlay]
+    if target in BENCH:
+        cmd += ["-DIDF_TARGET=" + BENCH[target][0]]
     return cmd + list(action)
 
 
@@ -299,9 +316,9 @@ def cmd_list(_args):
 
 
 def cmd_build(args):
-    for t in args.targets or list(TARGETS):
+    for t in args.targets or CAR_TARGETS:
         build(t)
-    print("\nBuilt: " + ", ".join(args.targets or list(TARGETS)))
+    print("\nBuilt: " + ", ".join(args.targets or CAR_TARGETS))
 
 
 def cmd_menuconfig(args):

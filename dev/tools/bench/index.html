@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LBR Bench</title>
+<link rel="icon" type="image/svg+xml" href="/monstera.svg">
+<style>
+:root {
+  --bg: #0d1117; --panel: #161b22; --panel2: #1c2330; --line: #30363d; --text: #e6edf3;
+  --muted: #8b949e; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --off: #6e7681;
+  --accent: #58a6ff; --bus: #a371f7;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, select, input { font: inherit; color: var(--text); background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; }
+button { cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: #1f6feb55; border-color: var(--accent); }
+button.danger:hover:not(:disabled) { border-color: var(--bad); }
+input[type=checkbox] { width: auto; }
+.app { display: grid; height: 100vh; grid-template-rows: auto auto 1fr var(--console-h, 230px); }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 14px;
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 15px; margin: 0 4px 0 0; display: flex; align-items: center; gap: 7px; }
+header h1 img { width: 22px; height: 22px; }
+header .grp { display: flex; gap: 6px; align-items: center; }
+nav { display: flex; gap: 2px; padding: 6px 14px 0; border-bottom: 1px solid var(--line);
+  background: var(--panel); }
+nav button { border-radius: 6px 6px 0 0; border-bottom: none; padding: 5px 14px; }
+nav button.on { background: var(--bg); border-color: var(--accent); }
+main { overflow: auto; padding: 14px 18px 24px; min-height: 0; }
+section.page { display: none; max-width: 1250px; }
+section.page.show { display: block; }
+h2 { font-size: 16px; margin: 0 0 4px; }
+h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted);
+  margin: 18px 0 6px; }
+p.help, .help { color: var(--muted); margin: 2px 0 10px; max-width: 900px; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+td, th { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line);
+  vertical-align: middle; }
+th { color: var(--muted); font-weight: 500; }
+tr.sel td { background: #1f6feb18; }
+.pill { font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--off);
+  color: var(--muted); display: inline-block; white-space: nowrap; }
+.pill.ok { border-color: var(--ok); color: var(--ok); }
+.pill.warn { border-color: var(--warn); color: var(--warn); }
+.pill.bad { border-color: var(--bad); color: var(--bad); }
+.pill.info { border-color: var(--accent); color: var(--accent); }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px;
+  margin: 8px 0; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; background: var(--panel); }
+.card .v { font-size: 20px; font-family: var(--mono); }
+.card .l { color: var(--muted); font-size: 11px; }
+.meter { height: 7px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line);
+  overflow: hidden; margin-top: 5px; }
+.meter > div { height: 100%; background: var(--bus); width: 0; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+.feed { font-family: var(--mono); font-size: 12px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 9px; height: 230px; overflow: auto; white-space: pre-wrap;
+  word-break: break-word; }
+.feed .t { color: var(--muted); }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px 4px; }
+legend { color: var(--accent); padding: 0 6px; font-weight: 600; }
+.field { display: grid; grid-template-columns: minmax(220px, 330px) 1fr; gap: 3px 14px;
+  padding: 6px 0; border-bottom: 1px dashed #30363d88; align-items: start; }
+.field:last-child { border-bottom: none; }
+.field label { padding-top: 4px; }
+.field .name { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.field input[type=text], .field input[type=number], .field input[type=password], .field select {
+  width: 100%; max-width: 440px; font-family: var(--mono); }
+.field.changed input, .field.changed select { border-color: var(--warn); }
+.field .issue { font-size: 12px; margin-top: 3px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+details pre { white-space: pre-wrap; color: var(--muted); margin: 4px 0; font-size: 12px; }
+.issues { margin: 8px 0 12px; }
+.issues div { padding: 2px 0; }
+.banner { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0;
+  background: var(--panel); }
+.banner.warn { border-color: var(--warn); } .banner.bad { border-color: var(--bad); }
+.console { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line);
+  background: var(--panel); }
+.console .bar { display: flex; gap: 10px; align-items: center; padding: 5px 12px;
+  border-bottom: 1px solid var(--line); }
+.console .bar .title { font-weight: 600; }
+.console pre { flex: 1; margin: 0; overflow: auto; padding: 6px 12px; font-family: var(--mono);
+  font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.console pre .err { color: var(--bad); } .console pre .okl { color: var(--ok); }
+.console pre .cmd { color: var(--accent); }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 10px; max-width: 560px; }
+dialog::backdrop { background: #0008; }
+input.filter { width: 220px; }
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <h1><img src="/monstera.svg" alt="">LBR Bench</h1>
+  <div class="grp"><span class="muted">Board port</span>
+    <select id="port" title="The USB serial port the actions use"></select></div>
+  <div class="grp"><span class="muted">Job</span><span id="jobpill" class="pill">idle</span></div>
+  <div class="grp"><span class="muted">Central link</span><span id="monpill" class="pill">off</span></div>
+  <div class="grp" style="margin-left:auto"><span id="idf" class="muted"></span></div>
+</header>
+<nav id="tabs">
+  <button data-page="boards">Boards</button>
+  <button data-page="flash">Build &amp; flash</button>
+  <button data-page="settings">Settings</button>
+  <button data-page="health">Health</button>
+  <button data-page="logs">Logs</button>
+</nav>
+<main>
+
+<section class="page" id="page-boards">
+  <h2>Boards plugged in</h2>
+  <p class="help">Every USB serial device that looks like a board. Dev boards with two USB-C ports:
+    use the one on the <b>USB-UART bridge</b> (often labeled COM or UART); the Central's USB link is
+    UART0 through that bridge. <b>Identify</b> asks the chip itself (it resets the board).</p>
+  <table><thead><tr><th>Port</th><th>Adapter</th><th>Chip</th><th>Flash / PSRAM</th><th></th></tr></thead>
+    <tbody id="ports"></tbody></table>
+  <p class="help" id="noports" style="display:none">No boards found. Plug one in (a data cable, not a
+    charge-only one); this list refreshes by itself.</p>
+</section>
+
+<section class="page" id="page-flash">
+  <h2>Build &amp; flash</h2>
+  <p class="help">Build compiles a target with its own settings. <b>Build + flash</b> writes it over
+    the USB cable into the board on the chosen port (every board's first flash, and always the
+    Central and the cockpit). The nine CAN nodes are then updated through the Central, below.
+    Same steps as <span class="mono">lbr_deploy.py</span> and <span class="mono">docs/deploying.md</span>.</p>
+  <table><thead><tr><th>Target</th><th>Board</th><th>Updated by</th><th>Built image</th><th></th>
+    <th title="Select for the update over CAN">CAN</th></tr></thead><tbody id="targets"></tbody></table>
+  <h3>Update CAN nodes through the Central</h3>
+  <p class="help">The Central on the chosen port relays the images over CAN: every node is checked,
+    every image is staged, then all switch together and each must confirm within 60 s (or it rolls
+    back by itself). Tick the nodes above, or none for every node.</p>
+  <div class="btns">
+    <button id="can-status">Ask every node what it runs</button>
+    <button id="can-go" class="primary">Update over CAN...</button>
+    <label><input type="checkbox" id="skip-missing"> skip nodes that do not answer</label>
+  </div>
+</section>
+
+<section class="page" id="page-settings">
+  <h2>Settings</h2>
+  <div class="btns">
+    <select id="set-target"></select>
+    <button id="set-save" class="primary" disabled>Save changes</button>
+    <button id="set-revert" disabled>Undo changes</button>
+    <button id="set-reload">Reload</button>
+    <span id="set-path" class="muted mono"></span>
+  </div>
+  <p class="help">Our <span class="mono">CONFIG_LBR_*</span> settings for this target, from its
+    sdkconfig (gitignored: pins and the WiFi password stay on this laptop). Checked against the
+    chip before saving: pins that do not exist or belong to flash, PSRAM, UART0 or USB, one pin
+    used twice, the shared SPI bus on the C5. Saved settings take effect at the next
+    <b>Build + flash</b>. Anything else: <span class="mono" id="menuconfig-cmd"></span></p>
+  <div id="set-body"></div>
+</section>
+
+<section class="page" id="page-health">
+  <h2>Health</h2>
+  <div class="btns">
+    <button id="mon-start" class="primary">Connect to the Central</button>
+    <button id="mon-stop">Disconnect</button>
+    <span id="mon-line" class="muted"></span>
+  </div>
+  <p class="help">Reads the Central's USB link on the chosen port: its STAT every 2 s (the Central
+    and every node it has heard on CAN), events and faults, log text, and the latest value of every
+    signal. Flashing that port pauses this and reconnects after.</p>
+  <div id="mon-banner"></div>
+  <div class="cards" id="central-cards"></div>
+  <h3>Nodes</h3>
+  <table><thead><tr><th>Node</th><th>State</th><th>Time sync</th><th>Up</th><th>Sensors ok</th>
+    <th>Calibrated</th><th>Firmware</th><th>Notes</th></tr></thead><tbody id="nodes"></tbody></table>
+  <div class="split">
+    <div><h3>Events and faults (since connecting)</h3><div class="feed" id="events"></div></div>
+    <div><h3>Log text</h3><div class="feed" id="texts"></div></div>
+  </div>
+  <h3>Live values <input class="filter" id="val-filter" placeholder="filter: node or signal"></h3>
+  <table><thead><tr><th>Node</th><th>Signal</th><th>Value</th><th>Unit</th><th>Time (shared clock)</th>
+    <th>Age</th></tr></thead><tbody id="values"></tbody></table>
+</section>
+
+<section class="page" id="page-logs">
+  <h2>SD logs on the Central</h2>
+  <p class="help">The Central's microSD card holds the authoritative logs (.lbrlog). Download
+    copies one over USB and checks its CRC; CSV export uses the reference decoder (the format the
+    dashboard app and the lead's spreadsheets read). Needs the Health connection.</p>
+  <div class="btns"><button id="logs-list" class="primary">List logs on the card</button>
+    <span id="logs-line" class="muted"></span></div>
+  <table style="margin-top:8px"><thead><tr><th>Session</th><th>Size</th><th></th></tr></thead>
+    <tbody id="logs"></tbody></table>
+  <h3>Downloaded (<span id="outdir" class="mono"></span>)</h3>
+  <table><thead><tr><th>File</th><th></th></tr></thead><tbody id="outfiles"></tbody></table>
+</section>
+
+</main>
+<div class="console">
+  <div class="bar"><span class="title" id="job-title">Output</span><span id="job-rc"></span>
+    <span style="flex:1"></span>
+    <button id="job-cancel" class="danger" disabled>Stop</button>
+    <button id="job-clear">Clear</button>
+    <button id="job-size" title="Taller or shorter">Size</button></div>
+  <pre id="job-out"></pre>
+</div>
+</div>
+
+<dialog id="dlg">
+  <h3 id="dlg-title" style="margin-top:0"></h3>
+  <div id="dlg-body"></div>
+  <div class="btns" style="justify-content:flex-end;margin-top:14px">
+    <button id="dlg-no">Cancel</button><button id="dlg-yes" class="primary">Continue</button></div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
+  (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("lbr_bench_" + k); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("lbr_bench_" + k, v); } catch (e) { /* private mode */ } },
+};
+let S = null;            // last /api/state
+let MON = null;          // last monitor snapshot
+let SET = null;          // settings of the shown target
+let edits = {};          // pending settings edits
+let jobRunning = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: "bad reply"}));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+function fail(e) { ask("Not done", esc(e.message || e), null); }
+
+function ask(title, html, yes, yesLabel) {
+  $("dlg-title").textContent = title;
+  $("dlg-body").innerHTML = html;
+  $("dlg-yes").style.display = yes ? "" : "none";
+  $("dlg-yes").textContent = yesLabel || "Continue";
+  $("dlg-no").textContent = yes ? "Cancel" : "Close";
+  $("dlg-yes").onclick = () => { $("dlg").close(); yes(); };
+  $("dlg-no").onclick = () => $("dlg").close();
+  $("dlg").showModal();
+}
+
+// ---- tabs ---------------------------------------------------------------
+function showPage(p) {
+  document.querySelectorAll("section.page").forEach((s) => s.classList.toggle("show", s.id === "page-" + p));
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.page === p));
+  store.set("page", p);
+  if (location.hash !== "#" + p) history.replaceState(null, "", "#" + p);
+  if (p === "settings") loadSettings();
+}
+document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => showPage(b.dataset.page));
+
+// ---- port ---------------------------------------------------------------
+function port() { return $("port").value || null; }
+$("port").onchange = () => { store.set("port", $("port").value); renderAll(); };
+
+function renderPortSelect() {
+  const sel = $("port"), want = sel.value || store.get("port", "");
+  const ports = S.ports;
+  sel.innerHTML = ports.length ? "" : '<option value="">no board</option>';
+  for (const p of ports) {
+    const o = document.createElement("option");
+    o.value = p.port;
+    o.textContent = p.port + (p.chip && p.chip.chip ? "  (" + p.chip.chip + ")" : "");
+    sel.appendChild(o);
+  }
+  const pick = ports.find((p) => p.port === want) || ports.find((p) => p.uart_bridge) || ports[0];
+  if (pick) sel.value = pick.port;
+}
+function portChip(p) {
+  const x = S && S.ports.find((q) => q.port === p);
+  return x && x.chip ? x.chip.idf_target : null;
+}
+
+// ---- state --------------------------------------------------------------
+async function refresh() {
+  try { S = await api("/api/state"); } catch (e) { return; }
+  if (S.monitor) MON = S.monitor;
+  renderAll();
+}
+function renderAll() {
+  if (!S) return;
+  renderPortSelect();
+  renderHeader();
+  renderBoards();
+  renderTargets();
+  renderSetTargets();
+  renderHealth();
+  renderLogs();
+}
+function renderHeader() {
+  $("idf").textContent = S.idf_active ? "" : "ESP-IDF not found: builds and flashing will fail";
+  $("idf").className = S.idf_active ? "muted" : "bad";
+  const jp = $("jobpill");
+  jp.textContent = S.job ? S.job.title : "idle";
+  jp.className = "pill" + (S.job ? " info" : "");
+  jobRunning = !!S.job;
+  $("job-cancel").disabled = !S.job;
+  document.querySelectorAll("button[data-job]").forEach((b) => b.disabled = jobRunning);
+  const m = MON || {status: "off"};
+  const mp = $("monpill");
+  const cls = {connected: "ok", listening: "warn", connecting: "warn", silent: "warn", error: "bad"};
+  mp.textContent = m.status + (m.port ? " " + m.port : "");
+  mp.className = "pill " + (cls[m.status] || "");
+}
+
+// ---- boards -------------------------------------------------------------
+function renderBoards() {
+  const tb = $("ports");
+  $("noports").style.display = S.ports.length ? "none" : "";
+  tb.innerHTML = S.ports.map((p) => {
+    const c = p.chip || {};
+    const hint = p.uart_bridge === false ? '<div class="warn">native USB port: the Central\'s link is on the other (UART) port</div>' : "";
+    return `<tr class="${p.port === port() ? "sel" : ""}"><td class="mono">${esc(p.port)}</td>
+      <td>${esc(p.kind)}<div class="muted mono">${esc(p.description || "")} ${p.serial ? "SN " + esc(p.serial) : ""}</div>${hint}</td>
+      <td>${c.chip ? esc(c.chip_detail) + (c.mac ? '<div class="muted mono">MAC ' + esc(c.mac) + "</div>" : "") : '<span class="muted">not identified</span>'}</td>
+      <td>${c.flash ? esc(c.flash) + " flash" : ""}${c.psram ? ", " + esc(c.psram) + " PSRAM" : ""}</td>
+      <td><div class="btns"><button data-use="${esc(p.port)}">Use this port</button>
+        <button data-job data-identify="${esc(p.port)}">Identify</button>
+        <button data-watch="${esc(p.port)}">Health</button></div></td></tr>`;
+  }).join("");
+  tb.querySelectorAll("[data-use]").forEach((b) => b.onclick = () => { $("port").value = b.dataset.use; store.set("port", b.dataset.use); renderAll(); });
+  tb.querySelectorAll("[data-identify]").forEach((b) => b.onclick = () => job({kind: "identify", port: b.dataset.identify}));
+  tb.querySelectorAll("[data-watch]").forEach((b) => b.onclick = () => {
+    $("port").value = b.dataset.watch; store.set("port", b.dataset.watch);
+    api("/api/monitor", {action: "start", port: b.dataset.watch}).then(() => showPage("health")).catch(fail);
+  });
+  if (jobRunning) tb.querySelectorAll("button[data-job]").forEach((b) => b.disabled = true);
+}
+
+// ---- targets ------------------------------------------------------------
+const canSel = new Set((store.get("can", "") || "").split(",").filter(Boolean));
+function renderTargets() {
+  const tb = $("targets");
+  tb.innerHTML = S.targets.map((t) => {
+    const img = t.image;
+    const built = !img ? '<span class="muted">not built</span>' : img.error ? '<span class="bad">' + esc(img.error) + "</span>"
+      : `<span class="mono">${esc(img.version)}</span> <span class="muted">${esc(img.built)}, hash ${esc(img.hash)}</span>`;
+    const pc = portChip(port());
+    const mismatch = pc && t.chip && pc !== t.chip;
+    return `<tr><td><b>${esc(t.name)}</b>${t.bench ? ' <span class="pill info">bench</span>' : ""}
+        <div class="muted mono">car/nodes/${esc(t.app)}${t.position ? " (" + esc(t.position.toUpperCase()) + ")" : ""}</div></td>
+      <td>${esc(t.board)}<div class="muted mono">${esc(t.chip || "")}</div></td>
+      <td>${t.update === "can" ? "CAN (first time USB)" : "USB"}</td>
+      <td>${built}</td>
+      <td><div class="btns"><button data-job data-build="${esc(t.name)}">Build</button>
+        <button data-job data-flash="${esc(t.name)}" ${port() ? "" : "disabled"}
+          title="${mismatch ? "The board on this port is a " + esc(pc) : "Build, then flash over USB on " + esc(port() || "")}"
+          class="${mismatch ? "danger" : ""}">Build + flash</button></div></td>
+      <td>${t.update === "can" ? `<input type="checkbox" data-can="${esc(t.name)}" ${canSel.has(t.name) ? "checked" : ""}>` : ""}</td></tr>`;
+  }).join("");
+  tb.querySelectorAll("[data-build]").forEach((b) => b.onclick = () => job({kind: "build", target: b.dataset.build}));
+  tb.querySelectorAll("[data-flash]").forEach((b) => b.onclick = () => flash(b.dataset.flash));
+  tb.querySelectorAll("[data-can]").forEach((c) => c.onchange = () => {
+    c.checked ? canSel.add(c.dataset.can) : canSel.delete(c.dataset.can);
+    store.set("can", [...canSel].join(","));
+  });
+  if (jobRunning) tb.querySelectorAll("button[data-job]").forEach((b) => b.disabled = true);
+  $("can-status").disabled = jobRunning || !port();
+  $("can-go").disabled = jobRunning || !port();
+}
+function flash(t) {
+  const tg = S.targets.find((x) => x.name === t), pc = portChip(port());
+  const go = () => job({kind: "flash", target: t, port: port()});
+  if (pc && tg.chip && pc !== tg.chip) {
+    return ask("Wrong chip?", `The board on <b>${esc(port())}</b> is an <b>${esc(pc)}</b>, but
+      <b>${esc(t)}</b> is built for <b>${esc(tg.chip)}</b>. Flashing will fail (esptool checks the chip).`, null);
+  }
+  if (tg.update === "can") {
+    return ask("Flash " + t + " over USB?", `<p>${esc(t)} is normally updated over CAN. Flash it over USB for its
+      first-time setup (partition table and rollback bootloader) or to recover it.</p>
+      <p>The board on <b>${esc(port())}</b> must be the ${esc(t)} board${tg.position ? " (" + esc(tg.position.toUpperCase()) + " wheel)" : ""}.</p>`, go, "Build + flash");
+  }
+  go();
+}
+$("can-status").onclick = () => job({kind: "status", port: port()});
+$("can-go").onclick = () => {
+  const nodes = [...canSel];
+  ask("Update over CAN", `<p>Nodes: <b>${esc(nodes.length ? nodes.join(", ") : "every CAN node")}</b>, through the
+    Central on <b>${esc(port())}</b>, from their current builds (build them first).</p>
+    <p class="warn">The car must be PARKED, on a charger or a full battery, with this laptop on the
+    Central's USB port. Do not switch the car off until this finishes.</p>`,
+    () => job({kind: "can", port: port(), targets: nodes, skip_missing: $("skip-missing").checked}), "Update");
+};
+
+async function job(req) {
+  try { await api("/api/job", req); } catch (e) { fail(e); }
+}
+
+// ---- settings -----------------------------------------------------------
+function renderSetTargets() {
+  const sel = $("set-target");
+  if (sel.options.length === S.targets.length) return;
+  const want = sel.value || store.get("set_target", "central");
+  sel.innerHTML = S.targets.map((t) => `<option value="${esc(t.name)}">${esc(t.name)} (${esc(t.chip || "?")})</option>`).join("");
+  sel.value = S.targets.some((t) => t.name === want) ? want : S.targets[0].name;
+  $("menuconfig-cmd").textContent = "python3 dev/tools/lbr_deploy.py menuconfig " + sel.value;
+}
+$("set-target").onchange = () => {
+  const go = () => { store.set("set_target", $("set-target").value); edits = {}; loadSettings(); };
+  if (Object.keys(edits).length) ask("Drop unsaved changes?", "The changes to the other target are not saved.", go, "Drop them");
+  else go();
+};
+$("set-reload").onclick = () => { edits = {}; loadSettings(); };
+$("set-revert").onclick = () => { edits = {}; renderSettings(); };
+$("set-save").onclick = () => saveSettings(false);
+
+async function loadSettings() {
+  const t = $("set-target").value;
+  if (!t) return;
+  $("menuconfig-cmd").textContent = "python3 dev/tools/lbr_deploy.py menuconfig " + t;
+  try { SET = await api("/api/settings?target=" + encodeURIComponent(t)); } catch (e) { return fail(e); }
+  renderSettings();
+}
+function issuesFor(name) { return (SET.issues || []).filter((i) => i.name === name); }
+function renderSettings() {
+  const body = $("set-body");
+  $("set-path").textContent = SET.path || "";
+  const n = Object.keys(edits).length;
+  $("set-save").disabled = !n || jobRunning;
+  $("set-revert").disabled = !n;
+  $("set-save").textContent = n ? "Save " + n + " change" + (n > 1 ? "s" : "") : "Save changes";
+  if (!SET.exists) {
+    body.innerHTML = `<div class="banner warn">${esc(SET.target)} has no settings file yet
+      (<span class="mono">${esc(SET.path)}</span>). Create it from the defaults (runs the ESP-IDF
+      configure step, about a minute the first time).<div class="btns" style="margin-top:8px">
+      <button data-job class="primary" id="mkset">Create the settings</button></div></div>`;
+    $("mkset").onclick = () => job({kind: "settings_file", target: SET.target});
+    return;
+  }
+  const errs = SET.issues.filter((i) => i.level === "error"), warns = SET.issues.filter((i) => i.level === "warn");
+  let html = "";
+  if (errs.length || warns.length) {
+    html += '<div class="issues">' + errs.concat(warns).map((i) =>
+      `<div class="${i.level === "error" ? "bad" : "warn"}">${i.level === "error" ? "Error" : "Check"}:
+       <span class="mono">${esc(i.name)}</span> ${esc(i.text)}</div>`).join("") + "</div>";
+  } else {
+    html += '<div class="issues ok">No problems found in the saved settings.</div>';
+  }
+  for (const g of SET.groups) {
+    html += `<fieldset><legend>${esc(g.menu)}</legend>`;
+    for (const it of g.items) html += fieldHtml(it);
+    html += "</fieldset>";
+  }
+  body.innerHTML = html;
+  body.querySelectorAll("[data-set]").forEach((el) => {
+    const ev = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
+    el.addEventListener(ev, () => onEdit(el));
+  });
+}
+function current(it) { return it.name in edits ? edits[it.name] : it.value; }
+function fieldHtml(it) {
+  const iss = issuesFor(it.name).map((i) => `<div class="issue ${i.level === "error" ? "bad" : "warn"}">${esc(i.text)}</div>`).join("");
+  const changed = it.name in edits ? " changed" : "";
+  let input;
+  if (it.type === "choice") {
+    input = `<select data-set="${esc(it.name)}">${it.options.map((o) =>
+      `<option value="${esc(o.name)}" ${o.name === current(it) ? "selected" : ""}>${esc(o.prompt)}</option>`).join("")}</select>`;
+  } else if (it.type === "bool") {
+    input = `<label><input type="checkbox" data-set="${esc(it.name)}" ${current(it) ? "checked" : ""}> on</label>`;
+  } else if (it.secret) {
+    const st = it.is_set ? `set (${it.length} characters)` : "not set";
+    input = `<input type="password" autocomplete="new-password" data-set="${esc(it.name)}"
+      placeholder="${esc(st)}: type a new one to replace it" value="${esc(edits[it.name] || "")}">`;
+  } else if (it.type === "int") {
+    const r = it.range ? `min="${it.range[0]}" max="${it.range[1]}"` : "";
+    input = `<input type="number" ${r} data-set="${esc(it.name)}" value="${esc(current(it))}">`;
+  } else if (it.type === "hex") {
+    const v = current(it);
+    input = `<input type="text" data-set="${esc(it.name)}" value="${esc(typeof v === "number" ? "0x" + v.toString(16) : v)}">`;
+  } else {
+    input = `<input type="text" data-set="${esc(it.name)}" value="${esc(current(it))}">`;
+  }
+  const range = it.range ? ` <span class="muted">(${it.range[0]}..${it.range[1]})</span>` : "";
+  const help = it.help ? `<details><summary>more</summary><pre>${esc(it.help)}</pre></details>` : "";
+  return `<div class="field${changed}"><label>${esc(it.prompt)}${range}<div class="name">${esc(it.name)}</div></label>
+    <div>${input}${iss}${help}</div></div>`;
+}
+function onEdit(el) {
+  const name = el.dataset.set;
+  let it = null;
+  for (const g of SET.groups) for (const x of g.items) if (x.name === name) it = x;
+  let v = el.type === "checkbox" ? el.checked : el.value;
+  if (it.type === "int" && v !== "" && !isNaN(Number(v))) v = Number(v);
+  const same = it.secret ? v === "" : String(v) === String(it.type === "hex" && typeof it.value === "number" ? "0x" + it.value.toString(16) : it.value);
+  if (same) delete edits[name]; else edits[name] = v;
+  el.closest(".field").classList.toggle("changed", name in edits);
+  const n = Object.keys(edits).length;
+  $("set-save").disabled = !n || jobRunning;
+  $("set-revert").disabled = !n;
+  $("set-save").textContent = n ? "Save " + n + " change" + (n > 1 ? "s" : "") : "Save changes";
+}
+async function saveSettings(force) {
+  const t = $("set-target").value;
+  let r;
+  try { r = await api("/api/settings", {target: t, edits, force}); } catch (e) { return fail(e); }
+  if (!r.saved) {
+    SET.issues = r.issues;
+    renderSettings();
+    const errs = r.issues.filter((i) => i.level === "error");
+    return ask("Not saved: " + errs.length + " problem" + (errs.length > 1 ? "s" : ""),
+      errs.map((i) => `<div class="bad"><span class="mono">${esc(i.name)}</span>: ${esc(i.text)}</div>`).join("") +
+      "<p>Fix them, or save anyway if you know the board is different (for example no PSRAM).</p>",
+      () => saveSettings(true), "Save anyway");
+  }
+  const structural = Object.keys(edits).some((n) => {
+    for (const g of SET.groups) for (const x of g.items) if (x.name === n) return x.type === "bool" || x.type === "choice";
+    return false;
+  });
+  edits = {};
+  await loadSettings();
+  if (structural) job({kind: "settings_file", target: t}); // show/hide the settings that depend on it
+}
+
+// ---- health -------------------------------------------------------------
+$("mon-start").onclick = () => {
+  if (!port()) return fail(new Error("choose the Central's port first"));
+  api("/api/monitor", {action: "start", port: port()}).catch(fail);
+};
+$("mon-stop").onclick = () => api("/api/monitor", {action: "stop"}).catch(fail);
+$("val-filter").oninput = () => renderHealth();
+
+const stateCls = (s) => ({RUN: "ok", DEGRADED: "warn", BOOT: "warn", UP: "warn", FAULT: "bad", LOST: "bad",
+  MISSING: "bad", CONFIG_INVALID: "bad"}[s] || "");
+const hhmmss = (sec) => { sec = Math.floor(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+  return (h ? h + "h " : "") + (h || m ? m + "m " : "") + s + "s"; };
+const bits = (mask) => { const out = []; for (let i = 0; i < 32; i++) if (mask & (1 << i)) out.push(i); return out.length ? out.join(",") : "none"; };
+const clock = (t) => new Date(t * 1000).toTimeString().slice(0, 8);
+
+function renderHealth() {
+  const m = MON || {status: "off"};
+  $("mon-start").disabled = !port() || (m.status !== "off" && m.status !== "error" && m.port === port());
+  $("mon-stop").disabled = m.status === "off";
+  $("mon-line").textContent = m.status === "off" ? "not connected" :
+    `${m.status} on ${m.port}: ${m.packets} packets, ${m.lost} lost on the link, ${m.bad} unreadable` +
+    (m.silent_s != null ? `, last ${m.silent_s} s ago` : "");
+  let banner = "";
+  if (m.status === "error") banner = `<div class="banner bad">${esc(m.error)}</div>`;
+  else if (m.status === "listening" && m.bad > 20) banner = `<div class="banner warn">Data arrives but none of it is LBR packets:
+    the board is not running the Central firmware (or it is booting or crashing). Flash it, or check the port.</div>`;
+  else if (m.status === "listening") banner = `<div class="banner">Waiting for the Central... (it talks at 921600 baud on the UART port)</div>`;
+  else if (m.status === "silent") banner = `<div class="banner warn">No packets for ${m.silent_s} s: unplugged, rebooting, or stuck.</div>`;
+  else if (m.status === "connected" && !m.stat) banner = `<div class="banner">Connected; waiting for the first STAT reply.</div>`;
+  $("mon-banner").innerHTML = banner;
+
+  const st = m.stat, c = st ? st.central : null;
+  const cards = [];
+  if (c) {
+    cards.push(card("Central", `<span class="${stateCls(c.state)}">${esc(c.state)}</span>`,
+      c.state === "FAULT" ? "CAN down (pins unset?) or a core fault" : c.state === "DEGRADED" ? "running with a problem: see events" : ""));
+    cards.push(card("Time base", c.synced ? '<span class="ok">master</span>' : '<span class="warn">not yet</span>', ""));
+    cards.push(card("SD log", c.log ? `<span class="ok">${esc(c.log)}</span>` : '<span class="bad">none</span>',
+      c.sd ? "card present" : "no card (or pins unset)"));
+    cards.push(card("Uptime", hhmmss(c.uptime_s), ""));
+    cards.push(card("CAN errors", `tec ${c.tec}`, `bus-off ${c.bus_off} time${c.bus_off === 1 ? "" : "s"}`));
+    cards.push(card("Bus load", c.bus_load == null ? '<span class="muted">-</span>' : c.bus_load.toFixed(1) + " %",
+      c.bus_load == null ? "CAN not running" : "ceiling 50 %", c.bus_load));
+  }
+  $("central-cards").innerHTML = cards.join("");
+  $("nodes").innerHTML = st && st.nodes.length ? st.nodes.map((n) => `<tr><td><b>${esc(n.node)}</b></td>
+      <td><span class="pill ${stateCls(n.state)}">${esc(n.state)}</span></td>
+      <td>${n.synced == null ? "" : n.synced ? '<span class="ok">synced</span>' : '<span class="warn">not synced</span>'}</td>
+      <td>${n.uptime_s != null ? hhmmss(n.uptime_s) : n.lost_s != null ? "lost " + hhmmss(n.lost_s) + " ago" : ""}</td>
+      <td class="mono">${n.sensors != null ? bits(n.sensors) : ""}</td><td class="mono">${n.calibrated != null ? bits(n.calibrated) : ""}</td>
+      <td class="mono">${esc(n.fw || "")}</td><td>${esc(n.note || "")}${n.sim ? ' <span class="pill warn">SIM</span>' : ""}${n.sd ? " sd" : ""}</td></tr>`).join("")
+    : `<tr><td colspan="8" class="muted">${!c ? "no STAT yet" : c.bus_load == null ?
+        "CAN is not running on the Central (CAN pins unset, or the bus failed to start): no nodes can be heard" :
+        "no nodes heard on CAN"}</td></tr>`;
+
+  feed("events", (m.events || []).map((e) => `<span class="t">${clock(e.t)}</span> <span class="${e.kind === "FAULT" ? "bad" : "ok"}">${esc(e.kind)}</span> ${esc(e.node)} ${esc(e.text)}`));
+  feed("texts", (m.texts || []).map((x) => `<span class="t">${clock(x.t)}</span> <span class="${/^E \(/.test(x.text) ? "bad" : /^W \(/.test(x.text) ? "warn" : ""}">${esc(x.text)}</span>`));
+
+  const f = $("val-filter").value.trim().toLowerCase();
+  const now = Date.now() / 1000;
+  const vals = (m.values || []).filter((v) => !f || (v.node + " " + v.name).toLowerCase().includes(f));
+  $("values").innerHTML = vals.length ? vals.map((v) => `<tr><td>${esc(v.node)}</td><td class="mono">${esc(v.name)}</td>
+      <td class="mono ${v.valid ? "" : "muted"}">${esc(v.value)}</td><td class="muted">${esc(v.unit)}</td>
+      <td class="mono muted">${(v.t_us / 1e6).toFixed(3)} s${v.synced ? "" : ' <span class="warn">unsynced</span>'}</td>
+      <td class="muted">${(now - v.seen).toFixed(1)} s</td></tr>`).join("")
+    : `<tr><td colspan="6" class="muted">no values yet</td></tr>`;
+}
+function card(label, value, sub, meter) {
+  return `<div class="card"><div class="l">${esc(label)}</div><div class="v">${value}</div>
+    <div class="l">${esc(sub || "")}</div>${meter != null ? `<div class="meter"><div style="width:${Math.min(100, meter * 2)}%;background:${meter > 50 ? "var(--bad)" : meter > 40 ? "var(--warn)" : "var(--bus)"}"></div></div>` : ""}</div>`;
+}
+function feed(id, rows) {
+  const el = $(id), atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  el.innerHTML = rows.length ? rows.join("\n") : '<span class="t">nothing yet</span>';
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+// ---- logs ---------------------------------------------------------------
+$("logs-list").onclick = () => api("/api/logs", {action: "list"}).catch(fail);
+function renderLogs() {
+  const m = MON || {};
+  const op = m.file_op;
+  const connected = m.status === "connected";
+  $("logs-list").disabled = !connected || !!op;
+  $("logs-line").textContent = !connected ? "connect to the Central on the Health page first" :
+    op ? (op.kind === "list" ? "listing..." : `downloading ${op.name}: ${op.got} bytes${op.size ? " of " + op.size : ""}`) : "";
+  $("logs").innerHTML = (m.files || []).length ? m.files.map((f) => `<tr><td class="mono">${esc(f.name)}</td>
+      <td>${(f.size / 1024).toFixed(1)} KB</td><td><button data-dump="${esc(f.name)}" ${!connected || op ? "disabled" : ""}>Download</button></td></tr>`).join("")
+    : `<tr><td colspan="3" class="${m.files_note ? "warn" : "muted"}">${esc(m.files_note || (connected ? "press List" : ""))}</td></tr>`;
+  $("logs").querySelectorAll("[data-dump]").forEach((b) => b.onclick = () => api("/api/logs", {action: "dump", name: b.dataset.dump}).catch(fail));
+  $("outdir").textContent = S.out_dir;
+  const files = S.out_files || [];
+  const shown = files.filter((n) => !n.endsWith(".part") && n !== "boards.json");
+  $("outfiles").innerHTML = shown.length ? shown.map((n) => `<tr><td class="mono">${esc(n)}</td><td><div class="btns">
+      <a href="/files/${encodeURIComponent(n)}"><button>Save a copy</button></a>
+      ${/\.csv$/i.test(n) ? "" : `<button data-csv="${esc(n)}">Export CSV</button>`}</div></td></tr>`).join("")
+    : '<tr><td colspan="2" class="muted">nothing downloaded yet</td></tr>';
+  $("outfiles").querySelectorAll("[data-csv]").forEach((b) => b.onclick = () =>
+    api("/api/logs", {action: "csv", name: b.dataset.csv}).then((r) => { refresh(); ask("CSV written", "<span class='mono'>" + esc(S.out_dir + "/" + r.csv) + "</span>", null); }).catch(fail));
+}
+
+// ---- job console --------------------------------------------------------
+const out = $("job-out");
+let lastCr = false;
+function addLine(text, cr) {
+  const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
+  if (lastCr && out.lastChild) out.removeChild(out.lastChild);
+  const span = document.createElement("span");
+  span.className = /^\$ /.test(text) ? "cmd" : /\bERROR\b|error:|FAILED|Traceback|fatal/i.test(text) ? "err"
+    : /^(DONE|DEPLOY COMPLETE|Built:|Project build complete)/.test(text) ? "okl" : "";
+  span.textContent = text + "\n";
+  out.appendChild(span);
+  lastCr = cr;
+  while (out.childNodes.length > 5000) out.removeChild(out.firstChild);
+  if (atBottom) out.scrollTop = out.scrollHeight;
+}
+$("job-clear").onclick = () => { out.textContent = ""; lastCr = false; };
+$("job-cancel").onclick = () => api("/api/job/cancel", {}).catch(fail);
+$("job-size").onclick = () => {
+  const tall = document.querySelector(".app").style.getPropertyValue("--console-h") === "55vh";
+  document.querySelector(".app").style.setProperty("--console-h", tall ? "230px" : "55vh");
+};
+
+// ---- events from the server --------------------------------------------
+function connect() {
+  const es = new EventSource("/events");
+  es.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "job_line") addLine(m.text, m.cr);
+    else if (m.type === "job_start") { out.textContent = ""; lastCr = false; $("job-title").textContent = m.title; $("job-rc").innerHTML = '<span class="pill info">running</span>'; refresh(); }
+    else if (m.type === "job_end") {
+      $("job-rc").innerHTML = m.rc === 0 ? '<span class="pill ok">done</span>' : `<span class="pill bad">failed (${m.rc})</span>`;
+      refresh().then(() => { if ($("page-settings").classList.contains("show")) loadSettings(); });
+    } else if (m.type === "monitor") { MON = m.data; if (S) { renderHeader(); renderHealth(); renderLogs(); } }
+    else if (m.type === "log_done") {
+      refresh();
+      ask(m.error ? "Download failed" : "Downloaded", m.error ? esc(m.name + ": " + m.error)
+        : `<span class="mono">${esc(m.name)}</span>: ${m.bytes} bytes, CRC ${m.verified ? "verified" : "not checked"}.`, null);
+    } else if (m.type === "state_changed") refresh();
+  };
+  es.onerror = () => { es.close(); setTimeout(connect, 2000); };
+}
+
+const PAGES = ["boards", "flash", "settings", "health", "logs"];
+showPage(PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : store.get("page", "boards"));
+window.addEventListener("hashchange", () => { if (PAGES.includes(location.hash.slice(1))) showPage(location.hash.slice(1)); });
+refresh().then(() => { if (S && S.job) { $("job-title").textContent = S.job.title; S.job.lines.forEach((l) => addLine(l, false)); } });
+connect();
+setInterval(() => { if (!document.hidden && !jobRunning) refresh(); }, 3000);
+</script>
+</body>
+</html>

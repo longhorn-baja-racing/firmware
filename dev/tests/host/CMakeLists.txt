@@ -79,6 +79,8 @@ add_custom_target(fixtures
     DEPENDS gen_fixtures
     COMMENT "Regenerating golden fixtures in dev/tests/fixtures")
 add_test(NAME decoder COMMAND Python3::Interpreter -I "${LBR_DECODE}" --selftest)
+# The bench tool (dev/tools/lbr_bench.py): settings reader/checks, STAT parsing, SD downloads.
+add_test(NAME bench COMMAND Python3::Interpreter -I "${LBR_ROOT}/dev/tools/bench/test_bench.py")
 
 # The car's catalog: every generated file (signals, nodes, frames, plans, the can-ids.md
 # tables) matches car/catalog.toml, and the generator refuses broken catalogs.

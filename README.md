@@ -294,6 +294,7 @@ dev/                          # DEVELOPMENT ONLY: never built into firmware
   ci/                         #   CI-only sdkconfig overlays (not pin maps)
   tools/lbr_decode.py         #   reference decoder: logs, CSV export, streams, USB serial, self-test
   tools/lbr_deploy.py         #   build and deploy: USB flash, updates over CAN (docs/deploying.md)
+  tools/lbr_bench.py          #   the same in a browser + settings, live health, SD logs (bench/)
 docs/                         # protocol, CAN ids, hardware, sensors, deploying
 .idf-version                  # the one ESP-IDF release every build must use
 .github/workflows/ci.yml
