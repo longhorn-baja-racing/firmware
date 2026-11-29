@@ -30,3 +30,7 @@ sim-out/
 
 # Python bytecode
 __pycache__/
+
+# Bench target settings (dev/tools/lbr_deploy.py, BENCH) and bench tool output
+sdkconfig.central_s3
+bench-out/

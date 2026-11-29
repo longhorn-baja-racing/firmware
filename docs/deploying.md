@@ -4,6 +4,10 @@ This is the step-by-step guide for putting a firmware release on the car. Follow
 do not skip steps. If anything prints `ERROR`, stop and look it up in
 [If something goes wrong](#6-if-something-goes-wrong).
 
+The same steps are also in a browser page: `python3 dev/tools/lbr_bench.py`, then open
+<http://127.0.0.1:8770/> (no ESP-IDF activation needed; see [The bench tool](#the-bench-tool)).
+This checklist stays the reference: the page runs exactly these commands.
+
 Contents:
 
 1. [How each board is updated](#1-how-each-board-is-updated)
@@ -84,10 +88,31 @@ repository. `python dev/tools/lbr_deploy.py list` prints the table above.
    `car/nodes/<node>/sdkconfig` (for the wheel hubs, `car/nodes/corner/sdkconfig.corner_fl` and so
    on). These files are not in git. **Back them up**: if they are lost, a build has no pins and the
    node reports `NOT_FITTED` / `CAN_PINS_UNSET`.
+   Never build a car target with `-DLBR_SDKCONFIG_EXTRA=dev/ci/sdkconfig.linkcheck` into its own
+   build directory: that writes CI's placeholder pins (some on flash pins) and simulated sensors
+   into this file. The bench tool's Settings page flags such pins.
    An `sdkconfig` made before SD logs were named `NNNNNNNN.lbrlog` keeps writing the old 8.3
    name `NNNNNNNN.LBR` (same format, decoded the same way). To switch the Central to `.lbrlog`,
    run `python dev/tools/lbr_deploy.py menuconfig central` and set Component config, FAT
    Filesystem support, Long filename support to "in heap" (max length 32).
+
+### The bench tool
+
+`python3 dev/tools/lbr_bench.py` serves a page on <http://127.0.0.1:8770/> (this laptop only) that
+runs the commands of this guide for you. It activates ESP-IDF for each job and finds ESP-IDF's
+Python for `pyserial`, so a plain terminal is enough.
+
+| Page | Does | Same as |
+| --- | --- | --- |
+| Boards | every board on USB, its adapter, Identify (chip, flash, PSRAM; resets the board) | step 4 above |
+| Build & flash | Build, Build + flash over USB, ask every CAN node what it runs, update over CAN | sections 4, 5, 7 |
+| Settings | the `CONFIG_LBR_*` settings of each target, checked against the chip before saving | step 5 above |
+| Health | the Central and every CAN node (STAT every 2 s), events, log text, live values | `lbr_decode.py serial` |
+| Logs | list the SD sessions, download one (CRC checked), export CSV | `--cmd LIST` / `DUMP` |
+
+One job runs at a time, and a flash pauses the Health connection on that port. Downloads go to
+`bench-out/` (not in git). Full menuconfig stays a terminal command:
+`python dev/tools/lbr_deploy.py menuconfig <target>`.
 
 ## 4. First-time setup of a board (USB, once per board)
 

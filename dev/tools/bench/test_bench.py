@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Tests for the bench tool's pure parts (no board, no ESP-IDF, no pyserial):
+the Kconfig reader, sdkconfig read/write, the setting checks, STAT/esptool
+parsing, and the SD log download path of the Central monitor.
+
+    python3 -I dev/tools/bench/test_bench.py      (ctest: bench)
+"""
+
+import os
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+
+import parsing  # noqa: E402
+import settings  # noqa: E402
+
+ENTRIES = settings.parse_kconfig(settings.kconfig_files())
+
+
+def by_name(name):
+    for e in ENTRIES:
+        if e["name"] == name:
+            return e
+        for o in e.get("options", []):
+            if o["name"] == name:
+                return o
+    raise KeyError(name)
+
+
+def raw(**kw):
+    """sdkconfig-style raw values: ints and strings as kconfgen writes them."""
+    out = {}
+    for k, v in kw.items():
+        if v is True:
+            out[k] = "y"
+        elif v is False:
+            out[k] = False
+        elif isinstance(v, str):
+            out[k] = settings.format_value("string", v)
+        else:
+            out[k] = str(v)
+    return out
+
+
+class KconfigTest(unittest.TestCase):
+    def test_real_files(self):
+        e = by_name("LBR_CAN_TX_GPIO")
+        self.assertEqual((e["type"], e["range"], e["menu"]), ("int", (-1, 48), "LBR CAN bus"))
+        self.assertIn("transceiver", e["help"])
+        self.assertTrue(e["prompt"].startswith("TWAI TX GPIO"))
+        sd = by_name("LBR_SD_BUS")
+        self.assertEqual(sd["kind"], "choice")
+        self.assertEqual([o["name"] for o in sd["options"]], ["LBR_SD_BUS_SPI", "LBR_SD_BUS_SDMMC"])
+        self.assertEqual(by_name("LBR_WIFI_CHANNEL")["menu"], "LBR wireless links")
+        self.assertEqual(by_name("LBR_USB_BAUD")["menu"], "LBR live links (Central) / USB serial link")
+        self.assertEqual(by_name("LBR_CORNER_POSITION")["prompt"], "")  # computed: not a setting
+
+    def test_help_and_nesting(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "Kconfig")
+            with open(p, "w") as f:
+                f.write('menu "Outer"\n  menu "Inner"\n    config LBR_A\n'
+                               '        string "A \\"quoted\\""\n        default ""\n'
+                               '        help\n            Line one.\n\n            Line two.\n'
+                               '    config LBR_B\n        bool "B"\n  endmenu\n'
+                        '  config OTHER_C\n      int "not ours"\nendmenu\n')
+            es = settings.parse_kconfig([p])
+        self.assertEqual([e["name"] for e in es], ["LBR_A", "LBR_B"])
+        self.assertEqual(es[0]["prompt"], 'A "quoted"')
+        self.assertEqual(es[0]["help"], "Line one.\n\nLine two.")
+        self.assertEqual(es[0]["menu"], "Outer / Inner")
+        self.assertEqual(es[1]["help"], "")
+
+
+class SdkconfigTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "sdkconfig")
+        with open(self.path, "w") as f:
+            f.write("# comment\nCONFIG_IDF_TARGET=\"esp32s3\"\nCONFIG_LBR_CAN_TX_GPIO=-1\n"
+            "CONFIG_LBR_WIFI_PASSWORD=\"\"\n# CONFIG_LBR_SENSOR_SIM is not set\n"
+            "CONFIG_LBR_SD_BUS_SPI=y\n# CONFIG_LBR_SD_BUS_SDMMC is not set\n")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_roundtrip(self):
+        v = settings.read_sdkconfig(self.path)
+        self.assertEqual(v["LBR_CAN_TX_GPIO"], "-1")
+        self.assertIs(v["LBR_SENSOR_SIM"], False)
+        changes, merged = settings.apply(ENTRIES, v, {
+            "LBR_CAN_TX_GPIO": "4", "LBR_WIFI_PASSWORD": 'a"b\\c d1234',
+            "LBR_SENSOR_SIM": True, "LBR_SD_BUS": "LBR_SD_BUS_SDMMC"})
+        settings.write_sdkconfig(self.path, changes)
+        with open(self.path) as f:
+            text = f.read()
+        self.assertIn("CONFIG_LBR_CAN_TX_GPIO=4\n", text)
+        self.assertIn('CONFIG_LBR_WIFI_PASSWORD="a\\"b\\\\c d1234"\n', text)
+        self.assertIn("CONFIG_LBR_SENSOR_SIM=y\n", text)
+        self.assertIn("# CONFIG_LBR_SD_BUS_SPI is not set\nCONFIG_LBR_SD_BUS_SDMMC=y\n", text)
+        self.assertTrue(text.startswith("# comment\nCONFIG_IDF_TARGET=\"esp32s3\"\n"))
+        v2 = settings.read_sdkconfig(self.path)
+        self.assertEqual(settings.parse_value("string", v2["LBR_WIFI_PASSWORD"]), 'a"b\\c d1234')
+        self.assertEqual(v2, merged)
+
+    def test_refusals(self):
+        v = settings.read_sdkconfig(self.path)
+        for edits in ({"LBR_CAN_RX_GPIO": 4},  # not in this sdkconfig
+                      {"LBR_CAN_TX_GPIO": "four"},
+                      {"LBR_SD_BUS": "LBR_NOPE"},
+                      {"LBR_WIFI_PASSWORD": "caf\u00e9-caf\u00e9"},
+                      {"LBR_CORNER_POSITION": 1}):  # computed, no prompt
+            with self.assertRaises(ValueError, msg=edits):
+                settings.apply(ENTRIES, v, edits)
+        with self.assertRaises(KeyError):
+            settings.write_sdkconfig(self.path, {"LBR_NOT_THERE": "1"})
+
+    def test_view_hides_secrets(self):
+        v = raw(LBR_WIFI_PASSWORD="hunter2hunter2", LBR_CAN_TX_GPIO=4, LBR_SD_BUS_SPI=True,
+                LBR_SD_BUS_SDMMC=False)
+        items = {i["name"]: i for g in settings.view(ENTRIES, v) for i in g["items"]}
+        pw = items["LBR_WIFI_PASSWORD"]
+        self.assertNotIn("value", pw)
+        self.assertEqual((pw["is_set"], pw["length"]), (True, 14))
+        self.assertNotIn("hunter2", repr(items))
+        self.assertEqual(items["LBR_CAN_TX_GPIO"]["value"], 4)
+        self.assertEqual(items["LBR_SD_BUS"]["value"], "LBR_SD_BUS_SPI")
+        self.assertNotIn("LBR_CAN_RX_GPIO", items)  # absent from this sdkconfig
+
+
+class CheckTest(unittest.TestCase):
+    def levels(self, values, chip):
+        return {(i["name"], i["level"]) for i in settings.check(ENTRIES, values, chip)}
+
+    def test_clean(self):
+        self.assertEqual(settings.check(ENTRIES, raw(LBR_CAN_TX_GPIO=4, LBR_CAN_RX_GPIO=5,
+                                                     LBR_SYNC_PROBE_GPIO=-1), "esp32s3"), [])
+
+    def test_s3_pins(self):
+        got = self.levels(raw(LBR_CAN_TX_GPIO=35, LBR_CAN_RX_GPIO=43, LBR_SD_SPI_CS_GPIO=19,
+                              LBR_SD_CD_GPIO=0, LBR_GPS_RX_GPIO=23, LBR_LORA_CS_GPIO=30), "esp32s3")
+        self.assertEqual(got, {("LBR_CAN_TX_GPIO", "error"), ("LBR_CAN_RX_GPIO", "error"),
+                               ("LBR_SD_SPI_CS_GPIO", "warn"), ("LBR_SD_CD_GPIO", "warn"),
+                               ("LBR_GPS_RX_GPIO", "error"), ("LBR_LORA_CS_GPIO", "error")})
+
+    def test_esp32_input_only(self):
+        got = self.levels(raw(LBR_CAN_TX_GPIO=34, LBR_CAN_RX_GPIO=35), "esp32")
+        self.assertEqual(got, {("LBR_CAN_TX_GPIO", "error")})  # RX may be input-only
+
+    def test_duplicates_and_shared_spi(self):
+        shared = raw(LBR_SD_BUS_SPI=True, LBR_SD_SPI_SCLK_GPIO=6, LBR_SD_SPI_MOSI_GPIO=7,
+                     LBR_SD_SPI_MISO_GPIO=8, LBR_SD_SPI_CS_GPIO=9, LBR_LORA_SCLK_GPIO=6,
+                     LBR_LORA_MOSI_GPIO=7, LBR_LORA_MISO_GPIO=8, LBR_LORA_CS_GPIO=10)
+        self.assertEqual(self.levels(shared, "esp32c5"), set())
+        bad = dict(shared, LBR_LORA_CS_GPIO="9")  # one CS for two devices
+        self.assertEqual(self.levels(bad, "esp32c5"), {("LBR_SD_SPI_CS_GPIO", "error"),
+                                                      ("LBR_LORA_CS_GPIO", "error")})
+        own_bus = dict(shared, LBR_LORA_SCLK_GPIO="2")  # the C5 has no second free SPI host
+        self.assertIn(("LBR_LORA_SCLK_GPIO", "error"), self.levels(own_bus, "esp32c5"))
+        self.assertEqual(self.levels(own_bus, "esp32s3"), set())  # the S3 has one
+
+    def test_c5_flash_and_ranges(self):
+        got = self.levels(raw(LBR_GPS_RX_GPIO=16, LBR_GPS_TX_GPIO=11, LBR_CAN_TX_QUEUE_LEN=500),
+                          "esp32c5")
+        self.assertEqual(got, {("LBR_GPS_RX_GPIO", "error"), ("LBR_GPS_TX_GPIO", "error"),
+                               ("LBR_CAN_TX_QUEUE_LEN", "error")})
+
+    def test_wifi_and_misc(self):
+        got = self.levels(raw(LBR_WIFI_PASSWORD="short", LBR_WIFI_CHANNEL=36, LBR_SENSOR_SIM=True,
+                              LBR_CAN_BITRATE=250000), "esp32s3")
+        self.assertEqual(got, {("LBR_WIFI_PASSWORD", "warn"), ("LBR_WIFI_CHANNEL", "error"),
+                               ("LBR_SENSOR_SIM", "warn"), ("LBR_CAN_BITRATE", "warn")})
+        ok5 = raw(LBR_WIFI_PASSWORD="", LBR_WIFI_CHANNEL=36, LBR_WIFI_5GHZ=True)
+        self.assertEqual(self.levels(ok5, "esp32c5"), set())
+
+
+class ParsingTest(unittest.TestCase):
+    def test_stat(self):
+        text = ("central DEGRADED sync sd up 120s log=00000003.lbrlog can tec2 boff1 bus 45.9%\n"
+                "powertrain RUN sync up 118s sens 3 cal 3 fw 0.2.0\n"
+                "imu DEGRADED nosync up 4s sens 1 cal 0 fw 0.2.0 SIM\n"
+                "stress LOST 12s\ntemperature up (no heartbeat yet)\ncorner_fl MISSING (never heard)\n")
+        st = parsing.parse_stat(text)
+        c = st["central"]
+        self.assertEqual((c["state"], c["synced"], c["sd"], c["log"], c["tec"], c["bus_off"],
+                          c["bus_load"]), ("DEGRADED", True, True, "00000003.lbrlog", 2, 1, 45.9))
+        n = {x["node"]: x for x in st["nodes"]}
+        self.assertEqual((n["powertrain"]["sensors"], n["powertrain"]["fw"]), (3, "0.2.0"))
+        self.assertTrue(n["imu"]["sim"])
+        self.assertFalse(n["imu"]["synced"])
+        self.assertEqual(n["stress"]["lost_s"], 12)
+        self.assertEqual(n["temperature"]["state"], "UP")
+        self.assertEqual(n["corner_fl"]["state"], "MISSING")
+        bare = parsing.parse_stat("central FAULT sync up 3s log=none can tec0 boff0\n")
+        self.assertIsNone(bare["central"]["log"])
+        self.assertIsNone(bare["central"]["bus_load"])  # CAN down: no figure
+        self.assertIsNone(parsing.parse_stat("E (5571) lbr_sd: SD SPI pins not configured"))
+
+    def test_esptool(self):
+        v5 = ("Connected to ESP32-S3 on /dev/ttyACM0:\n"
+              "Chip type:          ESP32-S3 (QFN56) (revision v0.2)\n"
+              "Features:           Wi-Fi, BT 5 (LE), Dual Core + LP Core, 240MHz, Embedded PSRAM 8MB (AP_3v3)\n"
+              "MAC:                44:b1:76:cd:68:b4\nDetected flash size: 16MB\n")
+        d = parsing.parse_esptool(v5)
+        self.assertEqual((d["chip"], d["idf_target"], d["psram"], d["flash"], d["mac"]),
+                         ("ESP32-S3", "esp32s3", "8MB", "16MB", "44:b1:76:cd:68:b4"))
+        v4 = "Chip is ESP32-C5 (QFN32) (revision v1.0)\nMAC: aa:bb:cc:dd:ee:ff\n"
+        self.assertEqual(parsing.parse_esptool(v4)["idf_target"], "esp32c5")
+        self.assertEqual(parsing.parse_esptool("Chip is ESP32-D0WD-V3 (revision v3.1)")["idf_target"],
+                         None)  # classic ESP32 variants name themselves differently
+        self.assertEqual(parsing.parse_esptool("A fatal error occurred: no serial data"), {})
+
+    def test_ports(self):
+        self.assertTrue(parsing.classify_port(0x1A86)["uart_bridge"])
+        self.assertFalse(parsing.classify_port(0x303A)["uart_bridge"])
+        self.assertIsNone(parsing.classify_port(0x1234, "Some UART")["uart_bridge"])
+
+
+class MonitorTest(unittest.TestCase):
+    """The SD download path, fed with the records a Central sends."""
+
+    def setUp(self):
+        import server
+        self.server = server
+        self.tmp = tempfile.TemporaryDirectory()
+        server.OUT = self.tmp.name
+        self.sent = []
+
+        class Hub:
+            def send(hub, msg):
+                self.sent.append(msg)
+
+        self.mon = server.Monitor(Hub())
+        self.mon.ser = object()  # "connected"; commands only go to the queue
+        self.dec = server.lbr_decode
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def feed(self, rtype, payload):
+        self.mon._record(None, rtype, payload)
+
+    def dump(self, data, crc):
+        self.mon.dump("00000007.lbrlog")
+        self.assertEqual(self.mon.cmd_q.get_nowait(), "DUMP 00000007.lbrlog")
+        half = len(data) // 2
+        self.feed(self.dec.REC_FILE_CHUNK, struct.pack("<I", half) + data[half:])  # out of order
+        self.feed(self.dec.REC_FILE_CHUNK, struct.pack("<I", 0) + data[:half])
+        self.feed(self.dec.REC_FILE_END, struct.pack("<II", len(data), crc))
+        return os.path.join(self.tmp.name, "00000007.lbrlog")
+
+    def test_dump_verified(self):
+        data = bytes(range(256)) * 7
+        path = self.dump(data, zlib.crc32(data))
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), data)
+        self.assertEqual(self.sent[-1]["verified"], True)
+        self.assertIsNone(self.mon.file_op)
+
+    def test_dump_damaged(self):
+        data = b"\x01" * 100
+        path = self.dump(data, zlib.crc32(data) ^ 1)
+        self.assertFalse(os.path.exists(path))
+        self.assertFalse(os.path.exists(path + ".part"))
+        self.assertIn("damaged", self.sent[-1]["error"])
+
+    def test_list_and_errors(self):
+        self.mon.list_logs()
+        self.assertEqual(self.mon.cmd_q.get_nowait(), "LIST")
+        with self.assertRaises(RuntimeError):
+            self.mon.dump("00000001.lbrlog")  # one log operation at a time
+        self.feed(self.dec.REC_TEXT, b"ERR no card")
+        self.assertEqual((self.mon.files, self.mon.files_note), ([], "ERR no card"))
+        with self.assertRaises(ValueError):
+            self.mon.dump("../../etc/passwd")
+
+    def test_stat_text(self):
+        self.feed(self.dec.REC_TEXT, b"central FAULT sync up 9s log=none can tec0 boff0\n")
+        self.assertEqual(self.mon.stat["central"]["uptime_s"], 9)
+        self.feed(self.dec.REC_TEXT, b"W (12) central: hello")
+        self.assertEqual(self.mon.texts[-1]["text"], "W (12) central: hello")
+
+    def test_shell_line(self):
+        env = os.environ.pop("IDF_PATH", None)
+        try:
+            line = self.server.shell_line(["python", "$IDF_PATH/tools/idf.py", "-C", "a b", "x;y"])
+            self.assertIn('"$IDF_PATH"/tools/idf.py', line)
+            self.assertIn("'a b' 'x;y'", line)
+            self.assertTrue(line.startswith(". ") and "activate_idf_" in line)
+            os.environ["IDF_PATH"] = "/idf"
+            self.assertFalse(self.server.shell_line(["python"]).startswith(". "))
+        finally:
+            if env is None:
+                os.environ.pop("IDF_PATH", None)
+            else:
+                os.environ["IDF_PATH"] = env
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

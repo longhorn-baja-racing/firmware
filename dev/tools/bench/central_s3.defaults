@@ -1,0 +1,10 @@
+# Bench target central_s3 (lbr_deploy.py): the Central app on an ESP32-S3 dev
+# board (for example an ESP32-S3-DevKitC-1 N16R8), for bench tests before the
+# Central's own board exists. Never the car. Applied after the Central's own
+# sdkconfig.defaults; the chip comes from -DIDF_TARGET=esp32s3.
+
+# WiFi and BLE together leave about 3 KB of internal RAM on the S3 (measured on
+# the first bench run, 2026-11-29), so later tasks cannot start. Bench builds
+# keep WiFi and turn BLE off; turn it on in the settings only to test BLE (and
+# then turn WiFi off by leaving its password empty).
+CONFIG_BT_ENABLED=n

@@ -4,6 +4,12 @@ Everything below is implemented, host-tested, and run in the simulator (`dev/sim
 is proving it on real boards. Work through the sections in order: each one builds on the ones
 before it. Record results (numbers, photos of scope traces, the log files) in the tracking issue.
 
+The bench tool (`python3 dev/tools/lbr_bench.py`, see `docs/deploying.md`) shows the STAT, events,
+log text, and live values of the steps below on one page, and downloads SD logs with their CRC
+checked. Before the Central's own board exists, the `central_s3` target runs the Central on an
+ESP32-S3 dev board (BLE off: WiFi and BLE together leave too little RAM on the S3; see
+`docs/hardware.md`).
+
 Before starting: every board has had its first-time USB setup (`docs/deploying.md` section 4), the
 pins in its sdkconfig match its schematic (`docs/hardware.md`), and you have a laptop with ESP-IDF
 v6.1 and `pip install pyserial`. `PORT` below is the Central's USB serial port.

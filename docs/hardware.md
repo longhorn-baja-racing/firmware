@@ -74,6 +74,12 @@ link"). Every other node is on CAN only.
   app slots (`car/nodes/partitions_ota.csv`, the Central its own copy) for updates without a cable
   ([`deploying.md`](deploying.md)); the cockpit has one 1.5 MB slot and is updated over USB only.
   Confirm the modules.
+- **Central RAM (measured 2026-11-29 on an ESP32-S3 bench board):** the WiFi access point took
+  about 94 KB of internal RAM at start and BLE about 66 KB, leaving about 3 KB: later tasks could
+  not start (the Central now restarts with "cannot start task ..." instead of running without
+  them). The C5 Central build has about 111 KB of internal RAM left after the image loads, less
+  than WiFi and BLE need together. Choose a Central module with PSRAM (an ESP32-C5 module with
+  "R" in its part number) or drop a link; trimming WiFi buffers alone will not cover it.
 - The Central runs WiFi, BLE, CAN, SD, LoRa, and GPS together; its WiFi IRAM optimizations are
   moved to flash (`car/nodes/central/sdkconfig.defaults`).
 - The TWAI interrupt is cache-safe (`CONFIG_TWAI_ISR_CACHE_SAFE`), so CAN reception and time
@@ -86,6 +92,8 @@ link"). Every other node is on CAN only.
 
 ## To verify against the final schematic and harness before bring-up (#15)
 
+- [ ] the Central's internal RAM with WiFi, BLE, SD, LoRa, CAN, and GPS all running (see Board
+      and memory: needs PSRAM or fewer links)
 - [ ] per-node GPIO for every setting above (classic ESP32 analog inputs on ADC1 pins 32..39,
       ESP32-C5 on ADC1 pins 1..6; ADC2 cannot be used with WiFi; C5 pins 15..22 belong to flash)
 - [ ] dividers that keep every analog input inside 150..2450 mV, and conditioning (pull-ups,
