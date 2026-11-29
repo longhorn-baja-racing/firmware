@@ -242,7 +242,17 @@ def parse_reply(text):
         if "=" in w:
             k, v = w.split("=", 1)
             r[k] = v
+        elif r["result"] == "ERR" and "why" not in r:
+            r["why"] = w  # "UPD imu INFO ERR can_tx"
     return r
+
+
+def explain(r):
+    """A reply the operator can act on."""
+    if r.get("why") == "can_tx":
+        return ("the Central cannot send on CAN: CAN is not running on it (CAN pins unset, no"
+                " transceiver, or bus-off). Check its Health / STAT first.")
+    return r["text"]
 
 
 # --------------------------------------------------------------------------
@@ -263,7 +273,7 @@ def stage(central, img):
     size = len(img.data)
     r = central.upd("%s BEGIN %d" % (img.target, size))
     if r is None or r["result"] != "OK":
-        return "BEGIN: %s" % (r["text"] if r else "no reply")
+        return "BEGIN: %s" % (explain(r) if r else "no reply")
     k, retries, t0, last = 0, 0, time.monotonic(), -1
     while k * FRAME_BYTES < size:
         off = k * FRAME_BYTES
@@ -333,8 +343,14 @@ def cmd_usb(args):
         die("flashing failed. Check the cable is in the %s board, the port, and hold BOOT while"
             " pressing RESET if the board does not enter download mode." % t)
     img = Image(t)
-    print("\nDONE: %s now runs %s (hash %s). Watch it boot with:\n  idf.py -C %s -B %s -p %s"
-          " monitor" % (t, img.version, img.hash, *target_paths(t)[:2], args.port))
+    if TARGETS[t][0] == "central":
+        # Everything the Central writes on USB is a binary packet: idf.py monitor shows noise.
+        watch = "python3 dev/tools/lbr_decode.py serial %s   (or the Health page of lbr_bench.py)" \
+            % args.port
+    else:
+        watch = "idf.py -C %s -B %s -p %s monitor" % (*target_paths(t)[:2], args.port)
+    print("\nDONE: %s now runs %s (hash %s). Watch it boot with:\n  %s" % (t, img.version, img.hash,
+                                                                          watch))
 
 
 def cmd_status(args):
@@ -348,11 +364,16 @@ def cmd_status(args):
             local = None
         if r is None:
             die("the Central does not answer on %s" % args.port)
+        if r.get("why") == "can_tx":
+            die(explain(r))  # the same for every node: say it once
         if r["result"] == "TIMEOUT":
             print("%-13s %-10s" % (t, "(no answer: not on the bus?)"))
             continue
         if r["result"] == "ERR_NO_SLOT":
             print("%-13s %-10s" % (t, "(old layout: flash once over USB)"))
+            continue
+        if r["result"] != "OK" or "hash" not in r:
+            print("%-13s (%s)" % (t, r["text"]))
             continue
         same = "" if local is None else ("same as local build" if local == r["hash"]
                                          else "DIFFERS from local build %s" % local)
@@ -386,6 +407,8 @@ def cmd_can(args):
     todo, problems = [], []
     for t in targets:
         r = info(central, t)
+        if r.get("why") == "can_tx":
+            die(explain(r) + " Nothing was changed.")
         if r["result"] == "TIMEOUT":
             problems.append("%s does not answer (not on the bus, no power, or CAN fault)" % t)
         elif r["result"] == "ERR_NO_SLOT":

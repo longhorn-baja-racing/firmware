@@ -301,5 +301,69 @@ class MonitorTest(unittest.TestCase):
                 os.environ["IDF_PATH"] = env
 
 
+class DeployReplyTest(unittest.TestCase):
+    def test_parse_and_explain(self):
+        import lbr_deploy
+        ok = lbr_deploy.parse_reply("UPD imu INFO OK state=IDLE hash=1a2b3c4d pending=0")
+        self.assertEqual((ok["result"], ok["hash"], ok["pending"]), ("OK", "1a2b3c4d", "0"))
+        down = lbr_deploy.parse_reply("UPD imu INFO ERR can_tx")
+        self.assertEqual((down["result"], down["why"]), ("ERR", "can_tx"))
+        self.assertIn("CAN is not running", lbr_deploy.explain(down))
+        t = lbr_deploy.parse_reply("UPD imu INFO TIMEOUT")
+        self.assertEqual(lbr_deploy.explain(t), "UPD imu INFO TIMEOUT")
+
+
+class HttpTest(unittest.TestCase):
+    """The page's API: answers this machine only, refuses other sites."""
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        import server
+        cls.server = server
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), None)
+        port = cls.httpd.server_address[1]
+        cls.httpd.RequestHandlerClass = server.make_handler(server.App(), port)
+        cls.port = port
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def request(self, method, path, host=None, origin=None, body=None):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Host": host or "127.0.0.1:%d" % self.port, "Content-Type": "application/json"}
+        if origin:
+            headers["Origin"] = origin
+        c.request(method, path, body=body, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, data
+
+    def test_state_and_page(self):
+        status, data = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        import json
+        state = json.loads(data)
+        self.assertIn("central_s3", [t["name"] for t in state["targets"]])
+        self.assertEqual(self.request("GET", "/")[0], 200)
+        self.assertEqual(self.request("GET", "/", host="localhost:%d" % self.port)[0], 200)
+
+    def test_refusals(self):
+        self.assertEqual(self.request("GET", "/api/state", host="evil.example:%d" % self.port)[0], 403)
+        self.assertEqual(self.request("POST", "/api/job", origin="http://evil.example",
+                                      body=b"{}")[0], 403)
+        status, data = self.request("POST", "/api/job", body=b'{"kind": "flash", "target": "imu"}')
+        self.assertEqual(status, 400)
+        self.assertIn(b"port", data)
+        self.assertEqual(self.request("POST", "/api/job", body=b"not json")[0], 400)
+        self.assertEqual(self.request("GET", "/files/..%2f..%2fREADME.md")[0], 404)
+        self.assertEqual(self.request("GET", "/api/settings?target=nope")[0], 400)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
