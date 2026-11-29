@@ -150,10 +150,11 @@ void lbr_gw_core_heartbeat(lbr_gw_core_t *c, lbr_health_record_t *out)
     }
 
     /* Bus load over the period, counted like the plans (worst-case stuffing),
-     * so it compares directly with the planned load and the 50 % ceiling. */
+     * so it compares directly with the planned load and the 50 % ceiling.
+     * Without a running bus there is no load to report. */
     uint32_t bits     = atomic_load(&c->bus_bits);
     uint64_t capacity = (uint64_t)c->boot.can_bitrate * LBR_GW_HEALTH_PERIOD_MS / 1000u;
-    uint16_t load     = capacity > 0
+    uint16_t load     = c->can_up && capacity > 0
                             ? (uint16_t)((uint64_t)(bits - c->prev_bus_bits) * 1000u / capacity)
                             : LBR_STATUS_LOAD_UNKNOWN;
     c->prev_bus_bits  = bits;

@@ -82,12 +82,17 @@ static void stream_add(lbr_gw_core_t *c, uint8_t type, const uint8_t *rec, size_
 
 /*
  * Every frame, received or our own, goes through here: authoritative log
- * first, then the live views. `t_us` is the shared time base.
+ * first, then the live views. `t_us` is the shared time base. `on_bus`: the
+ * frame was received or handed to the CAN driver, so it counts toward the
+ * measured bus load; our own frames are logged even when CAN is down.
  */
-static void handle_frame(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t t_us, bool own_tx)
+static void handle_frame(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t t_us, bool own_tx,
+                         bool on_bus)
 {
     uint8_t flags = own_tx ? LBR_CAN_REC_FLAG_OWN_TX : 0u;
-    atomic_fetch_add(&c->bus_bits, lbr_can_frame_bits_worst(f->dlc));
+    if (on_bus) {
+        atomic_fetch_add(&c->bus_bits, lbr_can_frame_bits_worst(f->dlc));
+    }
     uint8_t rec[LBR_CAN_FRAME_REC_SIZE];
     lbr_can_frame_rec_encode(t_us, flags, f, rec, sizeof rec);
 
@@ -128,10 +133,8 @@ static void handle_frame(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t t_
 /* Transmit one of our own frames and record it like any other. */
 void gw_tx(lbr_gw_core_t *c, const lbr_can_frame_t *f)
 {
-    if (c->can_up) {
-        c->hal.can_send(c->hal.ctx, f);
-    }
-    handle_frame(c, f, c->hal.now_us(c->hal.ctx), true);
+    bool sent = c->can_up && c->hal.can_send(c->hal.ctx, f);
+    handle_frame(c, f, c->hal.now_us(c->hal.ctx), true, sent);
 }
 
 static void emit_event(lbr_gw_core_t *c, lbr_event_code_t code, uint16_t arg, bool fault,
@@ -190,7 +193,7 @@ bool lbr_gw_core_send(lbr_gw_core_t *c, const lbr_can_frame_t *f)
     if (!c->can_up || !c->hal.can_send(c->hal.ctx, f)) {
         return false;
     }
-    handle_frame(c, f, c->hal.now_us(c->hal.ctx), true);
+    handle_frame(c, f, c->hal.now_us(c->hal.ctx), true, true);
     return true;
 }
 
@@ -291,7 +294,7 @@ void lbr_gw_core_on_rx(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t rx_l
 {
     atomic_fetch_add(&c->frames_rx, 1);
     /* Master clock: local and shared time are the same. */
-    handle_frame(c, f, c->hal.local_to_shared(c->hal.ctx, rx_local_us), false);
+    handle_frame(c, f, c->hal.local_to_shared(c->hal.ctx, rx_local_us), false, true);
 }
 
 uint8_t lbr_gw_core_sync_send(lbr_gw_core_t *c)
