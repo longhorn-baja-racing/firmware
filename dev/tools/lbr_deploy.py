@@ -495,7 +495,8 @@ def main():
     for name in ("status", "can"):
         p = sub.add_parser(name)
         p.add_argument("--port", required=True)
-        p.add_argument("--baud", type=int, default=921600)
+        p.add_argument("--baud", type=int, default=921600,
+                       help="UART0 boards (central_s3); the car Central's native USB ignores it")
         if name == "can":
             p.add_argument("targets", nargs="*", metavar="TARGET")
             p.add_argument("--force", action="store_true", help="send even if already up to date")

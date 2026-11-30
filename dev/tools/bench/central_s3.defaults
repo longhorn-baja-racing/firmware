@@ -8,3 +8,8 @@
 # keep WiFi and turn BLE off; turn it on in the settings only to test BLE (and
 # then turn WiFi off by leaving its password empty).
 CONFIG_BT_ENABLED=n
+
+# The S3 dev board's USB link is UART0 through its CH343 bridge (the car's
+# Central uses the C5's native USB-Serial-JTAG): link and console both there.
+CONFIG_LBR_USB_LINK_UART0=y
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
