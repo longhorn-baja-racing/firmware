@@ -119,7 +119,10 @@ point. The frame's counter is k mod 65536.
 
 - **Frames with a counter:** the receiver takes the k nearest its own receive time with those low
   16 bits (`lbr_can_grid_index`); the sample time is k x period, exact while delivery takes under
-  32768 periods (5.5 minutes at 100 Hz). Gaps in k are lost samples.
+  32768 periods (5.5 minutes at 100 Hz). Gaps in k are lost samples, within one timeline of
+  the sender's clock: a node's `BOOT`, `TIME_SYNCED` (first sync, new epoch), or `TIME_STEP`
+  event, and its first synced frames, start a new one, across which k jumps without a loss
+  ([`protocol.md`](protocol.md) "Counting sample gaps" says exactly when a reader restarts).
 - **Frames without a counter** (only frames whose fields fill all 8 bytes: the chassis orientation
   quaternion at 100 Hz, GPS position/status at 10 Hz): stamped at the last grid point at or before
   reception, which holds while the frame is delivered within one period (10 ms / 100 ms). Their

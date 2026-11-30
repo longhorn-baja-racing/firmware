@@ -1,5 +1,6 @@
 {"packets": [
   {"link": 1, "source": 6, "seq": 4294967295, "t_us": 7000000, "records": [
+      {"type": 1, "len": 32, "session": {"format_version": 1, "protocol_version": 6, "fw_version": 512, "catalog_hash": 468355421, "config_crc": 305441741, "node_id": 6, "reset_reason": 5, "boot_count": 42, "start_time_us": 1500000, "config_text": ""}},
       {"type": 4, "len": 22, "frame": {"t_us": 50331148, "flags": 0, "id": 1795, "sender": 3, "dlc": 2, "data": "0100", "heartbeat": {"state": 1, "err_flags": 0}}},
       {"type": 4, "len": 22, "frame": {"t_us": 50331248, "flags": 0, "id": 1799, "sender": 7, "dlc": 2, "data": "0100", "heartbeat": {"state": 1, "err_flags": 0}}},
       {"type": 4, "len": 22, "frame": {"t_us": 50331298, "flags": 0, "id": 1802, "sender": 10, "dlc": 2, "data": "0202", "heartbeat": {"state": 2, "err_flags": 2}}},
