@@ -37,14 +37,17 @@ Set per node with `idf.py menuconfig` or in that node's `sdkconfig.defaults` onc
 | LoRa (SPI; radio choice SX1262 (default) or SX127x) | `CONFIG_LBR_LORA_{SCLK,MOSI,MISO,CS,RST}_GPIO`; SX1262: `CONFIG_LBR_LORA_BUSY_GPIO` (required), `CONFIG_LBR_LORA_DIO1_GPIO` (optional, else the IRQ is polled over SPI), `CONFIG_LBR_LORA_TCXO_*` (DIO3 TCXO voltage or none), `CONFIG_LBR_LORA_DIO2_RF_SWITCH`, `CONFIG_LBR_LORA_SX126X_DCDC`; SX127x: `CONFIG_LBR_LORA_DIO0_GPIO` | central (on the C5 it shares the SD card's SPI bus: SCLK/MOSI/MISO must equal the SD pins, own CS; the radio never holds the bus while BUSY is high). TX power up to +22 dBm on the SX1262, +20 on the SX127x |
 | USB serial | `CONFIG_LBR_USB_LINK_*`: the C5's built-in USB-Serial-JTAG on GPIO 13/14 (the car; the console too) or UART0 through a bridge chip (`central_s3` bench board; `CONFIG_LBR_USB_BAUD`) | central |
 | GPS (NMEA) | `CONFIG_LBR_GPS_{UART_NUM,RX_GPIO,TX_GPIO,BAUD}`, `CONFIG_LBR_GPS_UBLOX_CONFIG` (u-blox M10 setup at boot; needs the TX pin) | central |
-| Chassis IMU (BNO085, I2C0 400 kHz) | `CONFIG_LBR_CENTRAL_IMU_{SDA,SCL,INT,RST}_GPIO`, `CONFIG_LBR_CENTRAL_IMU_ADDR` (0x4A/0x4B), orientation report choice | central |
+| Chassis IMU (BNO085, I2C0 400 kHz) | `CONFIG_LBR_CENTRAL_IMU_{SDA,SCL,INT,RST}_GPIO` (INT = H_INTN, required), `CONFIG_LBR_CENTRAL_IMU_ADDR` (0x4A/0x4B), orientation report choice (game rotation vector by default) | central |
 | Wheel hub IMU (ISM330DHCX, SPI2) | `CONFIG_LBR_CORNER_IMU_SPI_{SCLK,MOSI,MISO,CS}_GPIO` | corner |
 | IR thermometer (MLX90614, I2C0 100 kHz) | `CONFIG_LBR_CORNER_IR_{SDA,SCL}_GPIO`, `_ADDR`; `CONFIG_LBR_POWERTRAIN_IR_{SDA,SCL}_GPIO`, `_ADDR` | corner (brake), powertrain (CVT) |
 | Strain ADC (ADS131M08, SPI2 mode 1, 4 MHz) | `CONFIG_LBR_STRESS_ADC_{SCLK,MOSI,MISO,CS}_GPIO`, `_DRDY_GPIO` and `_SYNC_RST_GPIO` (optional; tie SYNC/RESET high if unwired) | stress |
 | On-chip ADC / pulse / digital inputs | `CONFIG_LBR_IO_<SLOT>` input specs (pins inside the spec, see [`sensors.md`](sensors.md)) | powertrain (speeds, fuel flow), driver_input, corner (wheel speed), cockpit battery |
 
 Every pin is a menuconfig setting under the node's own menu (`car/nodes/<app>/main/Kconfig.projbuild`)
-or LBRLib's, all -1 until the schematics confirm them. I2C lines need external 3.3 V pull-ups
+or LBRLib's, all -1 until the schematics confirm them. On the ESP32-C5 menuconfig accepts -1..28,
+and at start the firmware refuses the flash/PSRAM pins 15..22 and, with USB-Serial-JTAG in use,
+USB 13/14, and warns about the strapping pins 2, 3, 7, 25..28 (rules and sources:
+[`sensors.md`](sensors.md), "Pin rules"). I2C lines need external 3.3 V pull-ups
 (2..4.7 kOhm); the ESP's internal ones are too weak.
 
 `dev/ci/sdkconfig.linkcheck` contains placeholder pins used only so CI can link every
@@ -75,6 +78,9 @@ link"). Every other node is on CAN only.
 
 - Bit rate: `CONFIG_LBR_CAN_BITRATE`, **1 Mbit/s** classic CAN (DAQ-WIRING.md section 6; see the
   budget in [`can-ids.md`](can-ids.md)); every node must match.
+- Sample point: `CONFIG_LBR_CAN_SAMPLE_POINT_PERMILL`, 800 (80 %); every node must match. The
+  firmware sets the bit timing itself so the C5 boards and the S3 bench board agree exactly: 20
+  time quanta of 50 ns, TSEG1 15, TSEG2 4, SJW 4, logged at start.
 - One daisy chain of eight nodes: FL hub (end), driver_input, FR hub, central, stress,
   powertrain, BL hub, BR hub (end); twisted pair; a 120 ohm termination behind a solder jumper on
   every board, closed on the two end boards only.
@@ -118,11 +124,13 @@ link"). Every other node is on CAN only.
       and memory: needs PSRAM or fewer links)
 - [ ] per-node GPIO for every setting above (ESP32-C5 analog inputs on ADC1 pins 1..6; pins
       15..22 belong to flash and PSRAM; avoid the strapping pins and USB 13/14)
-- [ ] dividers that keep every analog input inside 150..2450 mV, and conditioning (pull-ups,
-      filtering) on pulse pickups
+- [ ] dividers that keep every analog input inside 0..3300 mV (the C5 ADC at 12 dB, +/-15 mV),
+      with margin for the `lo=`/`hi=` fault windows, and conditioning (pull-ups, filtering) on
+      pulse pickups (the firmware adds a 500 ns glitch filter, not a substitute)
 - [ ] voltage levels and pull-ups on CAN, SD, sensor buses
-- [ ] CAN at 1 Mbit/s: sample point, the termination jumpers (closed on FL and BR only), and the
-      chain order; MCP2562FD VIO at 3.3 V and STBY low
+- [ ] CAN at 1 Mbit/s: the 80 % sample point against the measured loop delay, the termination
+      jumpers (closed on FL and BR only), and the chain order; MCP2562FD VIO at 3.3 V and STBY
+      low; CAN TX not on GPIO 11 (U0TXD prints at every reset)
 - [ ] the wheel hub harness: flex life over the suspension travel, connector sealing, and
       shielding near the brakes
 - [ ] SD card-detect, SX1262 reset/BUSY/DIO1 wiring, power control of radios and sensors; the
@@ -130,12 +138,14 @@ link"). Every other node is on CAN only.
 - [ ] the spark plug pickup's conditioning circuit; pull-ups on the hall and flow sensor outputs
 - [ ] MAX-M10S reaches 10 Hz at 115200 after a cold boot without V_BCKP (the Central sets it up
       at every boot; its RX must be wired to the Central's GPS TX pin)
-- [ ] BNO085: PS0/PS1 to GND for I2C, BOOTN pulled up, H_INTN to a GPIO; H_INTN serviced fast
-      enough at 100 Hz (the datasheet wants it within about 10 ms: watch the driver's sequence
-      error and gap counters; if they climb, move the reads to an H_INTN interrupt task)
+- [ ] BNO085: PS0/PS1 to GND for I2C, BOOTN pulled up, H_INTN to a GPIO (required: the driver
+      does not start without it); H_INTN serviced fast enough at 100 Hz (the datasheet wants it
+      within about 10 ms: watch the driver's sequence error and gap counters; if they climb, move
+      the reads to an H_INTN interrupt task)
 - [ ] ADS131M08 input common mode: at gains of 8 and above both inputs must stay at or below
-      AVDD - 1.8 V (datasheet 6.3), so excite the bridges at about 2.5 V or less, or use gain 4
-      or below; consider REFIN from the excitation (ratiometric) and an RC anti-alias filter
+      AVDD - 1.8 V (datasheet 6.3), so excite the bridges at about 2.5 V (the default; the
+      driver refuses gain >= 8 above 3000 mV), or use gain 4 or below; consider REFIN from the
+      excitation (ratiometric) and an RC anti-alias filter
 - [ ] ISM330DHCX INT1 left open or pulled down at power-on (never pulled up)
 - [ ] the Central's shared SPI bus (SD card + LoRa radio on the ESP32-C5's one SPI host)
 - [ ] brownout threshold vs the vehicle supply (brownout resets are reported next boot)

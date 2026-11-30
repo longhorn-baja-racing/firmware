@@ -78,8 +78,11 @@ For an ADC, pulse, or switch input you write no code at all. Set the pin and cal
 `idf.py menuconfig` (menu "LBR powertrain inputs", `CONFIG_LBR_IO_OIL`):
 
 ```text
-adc gpio=35 mv0=500 v0=0 mv1=4500 v1=10 lo=300 hi=4700
+adc gpio=3 mv0=333 v0=0 mv1=3000 v1=10 lo=200 hi=3130
 ```
+
+(a 0.5..4.5 V sender behind a 2:3 divider, so the pin sees 333..3000 mV: the ESP32-C5's ADC
+measures 0..3300 mV, on ADC1 pins GPIO 1..6.)
 
 The powertrain binds it by itself at boot; `main.c` stays `LBR_NODE_MAIN(&lbr_plan_powertrain);`.
 An open or shorted sender reads `SENSOR_FAULT` (outside `lo`..`hi`). See
