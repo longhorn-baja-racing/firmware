@@ -47,7 +47,7 @@
 #                     enc: i16 u16 u8 i32 u32. type: f32 i32 u32 bool status.
 #                     unit: none m_per_s2 rad_per_s deg_c rpm m_per_s percent
 #                     deg_e7 meter degree count microstrain unix_s bitmask
-#                     ml_per_min.
+#                     ml_per_min ml km_per_h.
 #
 # [[signal]]          signals that travel in no data frame (events).
 # [retired]           node_ids, frame_ids, signal_ids that a log may hold but

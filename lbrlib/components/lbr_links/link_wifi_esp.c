@@ -27,13 +27,15 @@
 /*
  * WiFi pit link: soft access point (WPA2) with
  *   - TCP port CONFIG_LBR_WIFI_STREAM_PORT: live packet stream (COBS frames,
- *     same as USB), one client at a time;
+ *     same as USB), one client at a time; a SESSION record (without config
+ *     text) when a client connects and every 5 s;
  *   - HTTP on port 80:
  *       GET  /status        status text
  *       GET  /logs          session files ("name size" lines)
  *       GET  /logs/<name>   download a session file
  *       GET  /config        runtime config text
  *       POST /config        validate + store (applies at next session start)
+ *       POST /logic         a car logic command, e.g. body "RESET fuel"
  *       POST /ota           firmware image; requires "X-LBR-Confirm: reboot"
  *                           because a successful update restarts the Central
  *                           and ends the current session.
@@ -133,6 +135,9 @@ static void stream_task(void *arg)
         xStreamBufferReset(s_stream);
         atomic_store(&s_client, true);
         ESP_LOGI(TAG, "stream client connected");
+        if (s_hooks.stream_connected != NULL) {
+            s_hooks.stream_connected(); /* a SESSION record first, for the new reader */
+        }
         for (;;) {
             size_t n = xStreamBufferReceive(s_stream, buf, sizeof buf, pdMS_TO_TICKS(200));
             if (n > 0 && send(client, buf, n, 0) != (ssize_t)n) {
@@ -196,6 +201,29 @@ static esp_err_t h_config_put(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err[0] ? err : "rejected");
     }
     return httpd_resp_sendstr(req, "ok: stored, applies at the next session start\n");
+}
+
+static esp_err_t h_logic(httpd_req_t *req)
+{
+    char body[64];
+    char reply[96] = "ERR car logic commands unavailable";
+    if (read_body(req, body, sizeof body) < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large or truncated");
+    }
+    for (char *p = body; *p != '\0'; p++) {
+        if (*p == '\r' || *p == '\n') {
+            *p = '\0';
+            break;
+        }
+    }
+    if (s_hooks.logic != NULL) {
+        s_hooks.logic(body, reply, sizeof reply);
+    }
+    if (strncmp(reply, "OK", 2) != 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, reply);
+    }
+    strncat(reply, "\n", sizeof reply - strlen(reply) - 1);
+    return httpd_resp_sendstr(req, reply);
 }
 
 static void list_cb(const char *name, uint32_t size, void *ctx)
@@ -343,6 +371,7 @@ static bool start_http(void)
         {.uri = "/status", .method = HTTP_GET, .handler = h_status},
         {.uri = "/config", .method = HTTP_GET, .handler = h_config_get},
         {.uri = "/config", .method = HTTP_POST, .handler = h_config_put},
+        {.uri = "/logic", .method = HTTP_POST, .handler = h_logic},
         {.uri = "/logs", .method = HTTP_GET, .handler = h_logs},
         {.uri = "/logs/*", .method = HTTP_GET, .handler = h_log_file},
         {.uri = "/ota", .method = HTTP_POST, .handler = h_ota},

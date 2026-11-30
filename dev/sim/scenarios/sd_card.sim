@@ -23,4 +23,14 @@ at 11.5 expect central event:SD_WRITE_ERROR == 2
 at 16.5 expect central state == RUN
 at 16.5 expect log intact == 1
 at 16.5 expect all state == RUN
-end 16.5
+
+# A card that fails every write for a while: each reopen that cannot even
+# write its SESSION record leaves no empty file behind, and what was refused
+# while no session was open is counted in the next session's LOSS record.
+at 16.5 sd fail 4
+at 17.5 expect central event:SD_WRITE_ERROR == 3
+at 40.5 expect central state == RUN
+at 40.5 expect log intact == 1
+at 40.5 expect log empty_files == 0
+at 40.5 expect log lost > 1000
+end 40.5

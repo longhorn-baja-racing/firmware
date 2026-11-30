@@ -178,8 +178,8 @@ int lbr_can_decode_health_page(const lbr_can_frame_t *f, lbr_health_record_t *h)
  * say: whether its sender's clock was synced. A node is synced while its
  * latest heartbeat lacks LBR_HB_ERR_NOT_SYNCED; the Central always (it is
  * the time master). Nothing heard yet means not synced, and a node's BOOT
- * event, or a NODE_LOST / NODE_FOUND event about it, means not synced until
- * its next heartbeat says otherwise.
+ * event means not synced until its next heartbeat says otherwise. Being lost
+ * and found (an unplugged cable) changes nothing: the node kept its clock.
  */
 typedef struct {
     bool    hb_seen[LBR_NODE_CAN_MAX + 1];
@@ -227,6 +227,13 @@ static inline uint32_t lbr_can_frame_bits_worst(uint8_t dlc)
     uint32_t stuffable = 34u + 8u * dlc; /* SOF .. CRC */
     return stuffable + (stuffable - 1u) / 4u + 13u;
 }
+
+/* Exact on-wire bits of this standard-id data frame: its stuff bits counted
+ * from the real id, dlc, data, and CRC, plus the CRC delimiter, ACK, EOF, and
+ * the 3-bit intermission. What the bus actually spent on it (the Central's
+ * measured bus load), against lbr_can_frame_bits_worst (the plan's budget).
+ * Error frames and retransmissions are not in it. */
+uint32_t lbr_can_frame_bits(const lbr_can_frame_t *f);
 
 /* Controller statistics (TWAI adapter on target, the virtual bus in the
  * simulator). Counters wrap. */

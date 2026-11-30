@@ -84,14 +84,15 @@ static void stream_add(lbr_gw_core_t *c, uint8_t type, const uint8_t *rec, size_
  * Every frame, received or our own, goes through here: authoritative log
  * first, then the live views. `t_us` is the shared time base. `on_bus`: the
  * frame was received or handed to the CAN driver, so it counts toward the
- * measured bus load; our own frames are logged even when CAN is down.
+ * measured bus load (its exact bits, stuffing included); our own frames are
+ * logged even when CAN is down.
  */
 static void handle_frame(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t t_us, bool own_tx,
                          bool on_bus)
 {
     uint8_t flags = own_tx ? LBR_CAN_REC_FLAG_OWN_TX : 0u;
     if (on_bus) {
-        atomic_fetch_add(&c->bus_bits, lbr_can_frame_bits_worst(f->dlc));
+        atomic_fetch_add(&c->bus_bits, lbr_can_frame_bits(f));
     }
     uint8_t rec[LBR_CAN_FRAME_REC_SIZE];
     lbr_can_frame_rec_encode(t_us, flags, f, rec, sizeof rec);
@@ -243,6 +244,85 @@ void lbr_gw_core_init(lbr_gw_core_t *c, const lbr_gw_hal_t *hal, const lbr_gw_co
                    (lbr_logic_sink_t){.ctx = c, .record = logic_record});
 }
 
+static void log_keep(lbr_gw_core_t *c, const lbr_keep_rec_t *k)
+{
+    uint8_t rec[LBR_KEEP_REC_MAX];
+    size_t  n = lbr_keep_encode(k, rec, sizeof rec);
+    if (c->log != NULL && n > 0) {
+        (void)lbr_log_append_raw(c->log, LBR_REC_KEEP, rec, n); /* losses counted by the log */
+    }
+}
+
+/* Car logic state saved before this boot: back into the runner before the
+ * first tick, and into the log so a replay restores the same. State lock held. */
+static void keep_restore_locked(lbr_gw_core_t *c, uint64_t now)
+{
+    for (size_t i = 0; c->hal.keep_load != NULL && i < c->logic.n_tasks; i++) {
+        lbr_keep_rec_t k = {.t_us = now, .kind = LBR_KEEP_RESTORED};
+        snprintf(k.task, sizeof k.task, "%s", c->logic.tasks[i]->name);
+        k.len = c->hal.keep_load(c->hal.ctx, k.task, k.data, sizeof k.data);
+        if (k.len == 0 || k.len > sizeof k.data ||
+            !lbr_logic_keep_offer(&c->logic, k.task, k.data, k.len)) {
+            continue;
+        }
+        log_keep(c, &k);
+        gw_say(c, LBR_LOG_LVL_INFO, "car logic: %s restored its state (%u bytes)", k.task,
+               (unsigned)k.len);
+    }
+}
+
+void lbr_gw_core_keep_flush(lbr_gw_core_t *c)
+{
+    for (size_t i = 0; c->hal.keep_save != NULL && i < LBR_LOGIC_MAX_TASKS; i++) {
+        uint8_t data[LBR_LOGIC_KEEP_MAX];
+        size_t  len = 0;
+        char    task[LBR_LOGIC_NAME_MAX + 1];
+        gw_lock(c, LBR_GW_LOCK_STATE);
+        bool dirty = i < c->logic.n_tasks && lbr_logic_keep_take(&c->logic, i, data, &len);
+        if (dirty) {
+            snprintf(task, sizeof task, "%s", c->logic.tasks[i]->name);
+        }
+        gw_unlock(c, LBR_GW_LOCK_STATE);
+        /* Flash writes take milliseconds: never under the state lock. */
+        if (dirty && !c->hal.keep_save(c->hal.ctx, task, data, len)) {
+            atomic_fetch_add(&c->keep_errors, 1);
+            gw_say(c, LBR_LOG_LVL_ERROR, "car logic: could not save the state of %s", task);
+        }
+    }
+}
+
+size_t lbr_gw_core_logic_command(lbr_gw_core_t *c, const char *line, char *reply, size_t cap)
+{
+    char verb[16] = "", task[LBR_LOGIC_NAME_MAX + 2] = "";
+    int  n = line != NULL ? sscanf(line, "%15s %16s", verb, task) : 0;
+    if (n != 2 || strcmp(verb, "RESET") != 0 || strlen(task) > LBR_LOGIC_NAME_MAX) {
+        return (size_t)snprintf(reply, cap, "ERR usage: LOGIC RESET <task>");
+    }
+    gw_lock(c, LBR_GW_LOCK_STATE);
+    uint64_t now = c->hal.now_us(c->hal.ctx);
+    /* Logged first, under the lock the ticks take: the log order is the
+     * order the logic saw, so a replay resets at the same point. */
+    lbr_keep_rec_t k = {.t_us = now, .kind = LBR_KEEP_RESET};
+    memcpy(k.task, task, strlen(task) + 1);
+    bool known = false;
+    for (size_t i = 0; i < c->logic.n_tasks; i++) {
+        known = known ||
+                (strcmp(c->logic.tasks[i]->name, task) == 0 && c->logic.tasks[i]->reset != NULL);
+    }
+    int rc = -1;
+    if (known) {
+        log_keep(c, &k);
+        rc = lbr_logic_reset(&c->logic, task, now, &c->nodes);
+    }
+    gw_unlock(c, LBR_GW_LOCK_STATE);
+    if (rc != 0) {
+        return (size_t)snprintf(reply, cap, "ERR no car logic task %s with a reset", task);
+    }
+    gw_say(c, LBR_LOG_LVL_WARN, "car logic: %s reset by command", task);
+    lbr_gw_core_keep_flush(c);
+    return (size_t)snprintf(reply, cap, "OK %s reset", task);
+}
+
 void lbr_gw_core_start(lbr_gw_core_t *c, lbr_logger_t *log, const lbr_gw_links_t *links,
                        bool can_up, bool can_pins_unset)
 {
@@ -250,8 +330,12 @@ void lbr_gw_core_start(lbr_gw_core_t *c, lbr_logger_t *log, const lbr_gw_links_t
     c->links           = *links;
     c->can_up          = can_up;
     c->listen_since_us = c->hal.now_us(c->hal.ctx);
+    c->keep_due_us     = c->listen_since_us + LBR_GW_KEEP_PERIOD_MS * 1000ull;
+    c->session_due_us  = c->listen_since_us + LBR_GW_STREAM_SESSION_MS * 1000ull;
+    lbr_gw_core_stream_session(c); /* first on the stream */
     gw_lock(c, LBR_GW_LOCK_STATE);
     gw_log_tick(c, LBR_TICK_START, c->listen_since_us);
+    keep_restore_locked(c, c->listen_since_us);
     gw_unlock(c, LBR_GW_LOCK_STATE);
     /* Drivers are bound by now (some read this core's own state). */
     for (size_t i = 0; i < c->boot.n_acq && i < LBR_NODE_MAX_SENSORS; i++) {
@@ -325,6 +409,24 @@ void lbr_gw_core_sync_done(lbr_gw_core_t *c, bool sent, uint64_t tx_local_us)
         atomic_fetch_add(&c->sync_tx_fail, 1); /* no ACK / bus-off: nodes keep slewing */
     }
     c->sync_seq++;
+}
+
+void lbr_gw_core_stream_session(lbr_gw_core_t *c)
+{
+    lbr_log_session_t s = {
+        .fw_version    = LBR_FW_VERSION,
+        .node_id       = NODE_ID,
+        .reset_reason  = (uint8_t)c->boot.reset_reason,
+        .boot_count    = c->boot.boot_count,
+        .start_time_us = c->listen_since_us,
+        .config_text   = NULL,
+    };
+    uint8_t rec[LBR_LOG_SESSION_FIXED];
+    if (lbr_log_encode_session(&s, rec, sizeof rec) != sizeof rec) {
+        return;
+    }
+    lbr_put_u32(rec + 12, c->config_crc); /* the full config's, as in the log */
+    stream_add(c, LBR_REC_SESSION, rec, sizeof rec);
 }
 
 void lbr_gw_core_stream_flush(lbr_gw_core_t *c)
@@ -418,8 +520,18 @@ void lbr_gw_core_logic_tick(lbr_gw_core_t *c)
 size_t lbr_gw_core_status(lbr_gw_core_t *c, const char *log_name, char *buf, size_t cap)
 {
     gw_lock(c, LBR_GW_LOCK_STATE);
+    const lbr_cockpit_link_t *ck      = &c->cockpit;
+    lbr_status_cockpit_t      cockpit = {
+        .enabled       = c->cfg.cockpit_enable && c->links.cockpit != NULL,
+        .seen          = ck->seen,
+        .up            = ck->up,
+        .last_rx_us    = ck->last_rx_us,
+        .battery_valid = ck->have_battery && ck->battery.valid,
+        .battery_pct =
+            ck->battery.type == LBR_VAL_F32 ? ck->battery.v.f32 : (float)ck->battery.v.u32,
+    };
     size_t n = lbr_status_format(&c->last_health, log_name, c->bus_load_permille, &c->nodes,
-                                 c->hal.now_us(c->hal.ctx), buf, cap);
+                                 &cockpit, c->hal.now_us(c->hal.ctx), buf, cap);
     gw_unlock(c, LBR_GW_LOCK_STATE);
     return n;
 }

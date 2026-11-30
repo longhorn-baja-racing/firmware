@@ -29,9 +29,8 @@ static void test_first_sync_steps(void)
     CHECK_EQ_U(lbr_time_servo_map(&s, 3000), 10001000u);
 }
 
-static void test_converges_with_drift_and_jitter(void)
+static void converges(int32_t ppm)
 {
-    const int32_t    ppm    = 120; /* worse than a typical crystal */
     const uint64_t   offset = 987654321;
     lbr_time_servo_t s;
     lbr_time_servo_init(&s);
@@ -62,6 +61,14 @@ static void test_converges_with_drift_and_jitter(void)
     uint64_t local = local_at(gw, ppm, offset);
     int64_t  err   = (int64_t)lbr_time_servo_map(&s, local) - (int64_t)gw;
     CHECK(err > -60 && err < 60);
+}
+
+static void test_converges_with_drift_and_jitter(void)
+{
+    converges(120); /* worse than a typical crystal */
+    /* Each crystal within +/-500 ppm: a node and the Central up to 1000 ppm apart. */
+    converges(950);
+    converges(-990);
 }
 
 static void test_step_and_monotonic(void)

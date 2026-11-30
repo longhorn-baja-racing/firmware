@@ -19,7 +19,8 @@
  *     log order is exactly the order the logic observed;
  *   - when each logic tick ran (TICK, kind LOGIC);
  *   - when the Central's heartbeat marked nodes lost or missing (TICK, kind
- *     HEARTBEAT), and when it started listening (TICK, kind START).
+ *     HEARTBEAT), and when it started listening (TICK, kind START);
+ *   - the state a task restored at boot and each reset command (KEEP).
  * Replaying those records through the same decoder, node table, and logic
  * runner reproduces every output bit for bit; change a task and the replayed
  * outputs show what the change would have done on that run.
@@ -58,6 +59,7 @@ typedef struct {
     uint32_t frames;
     uint32_t logic_ticks;
     uint32_t heartbeats;
+    uint32_t keeps;       /* KEEP records: state restored, tasks reset */
     uint32_t bad_records; /* CAN_FRAME / TICK records that did not decode */
 } lbr_replay_t;
 
@@ -66,8 +68,8 @@ typedef struct {
 void lbr_replay_init(lbr_replay_t *r, const lbr_task *const *tasks, size_t n_tasks,
                      lbr_logic_sink_t sink);
 
-/* Feed one log record, in log order. Records other than CAN_FRAME and TICK
- * are ignored (the caller copies or compares them). */
+/* Feed one log record, in log order. Records other than CAN_FRAME, TICK, and
+ * KEEP are ignored (the caller copies or compares them). */
 void lbr_replay_record(lbr_replay_t *r, uint8_t type, const uint8_t *payload, size_t len);
 
 /* --- What the Central's core calls, so it and a replay do the same thing --- */

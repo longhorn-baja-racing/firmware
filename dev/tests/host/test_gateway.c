@@ -75,20 +75,33 @@ static void test_status_text(void)
     lbr_health_record_t gw = {
         .state = LBR_NODE_RUN, .flags = LBR_HF_TIME_SYNCED | LBR_HF_SD_PRESENT, .uptime_ms = 5000};
     char buf[512];
-    t.missing = 1u << LBR_NODE_CORNER_BL;
-    size_t n  = lbr_status_format(&gw, "00000012.LBR", 459, &t, 15000000, buf, sizeof buf);
+    t.missing               = 1u << LBR_NODE_CORNER_BL;
+    lbr_status_cockpit_t ck = {
+        .enabled = true, .seen = true, .up = true, .battery_valid = true, .battery_pct = 86.6f};
+    size_t n = lbr_status_format(&gw, "00000012.LBR", 459, &t, &ck, 15000000, buf, sizeof buf);
     CHECK(n > 0 && n < sizeof buf);
     CHECK(strstr(buf, "central RUN sync sd up 5s log=00000012.LBR") != NULL);
     CHECK(strstr(buf, "powertrain LOST") != NULL);
     CHECK(strstr(buf, "stress LOST 14s") != NULL);
     CHECK(strstr(buf, "can tec0 boff0 bus 45.9%") != NULL);
     CHECK(strstr(buf, "corner_bl MISSING (never heard)") != NULL);
+    CHECK(strstr(buf, "cockpit up battery 87%") != NULL);
     for (size_t i = 0; i < n; i++) {
         CHECK((unsigned char)buf[i] < 0x80);
     }
+    ck = (lbr_status_cockpit_t){.enabled = true, .seen = true, .last_rx_us = 3000000};
+    lbr_status_format(&gw, NULL, 459, &t, &ck, 15000000, buf, sizeof buf);
+    CHECK(strstr(buf, "cockpit LOST 12s") != NULL);
+    ck = (lbr_status_cockpit_t){.enabled = true};
+    lbr_status_format(&gw, NULL, 459, &t, &ck, 15000000, buf, sizeof buf);
+    CHECK(strstr(buf, "cockpit MISSING (never heard)") != NULL);
+    ck.enabled = false;
+    lbr_status_format(&gw, NULL, 459, &t, &ck, 15000000, buf, sizeof buf);
+    CHECK(strstr(buf, "cockpit") == NULL);
     char small[10];
-    CHECK_EQ_U(lbr_status_format(&gw, NULL, LBR_STATUS_LOAD_UNKNOWN, &t, 0, small, sizeof small),
-               9u);
+    CHECK_EQ_U(
+        lbr_status_format(&gw, NULL, LBR_STATUS_LOAD_UNKNOWN, &t, NULL, 0, small, sizeof small),
+        9u);
 }
 
 int main(void)

@@ -12,20 +12,23 @@ at 4.0  expect TEMP_BRAKE_BR valid == 1
 at 4.0  expect COCKPIT_BATTERY valid == 1
 at 4.0  expect bus load < 50
 at 4.0  disconnect corner_fl
-at 8.0  expect central event:NODE_LOST >= 1
-at 8.0  expect WHEEL_SPEED_FL age_ms > 1000
-at 8.0  expect TEMP_BRAKE_FL age_ms > 1000
-at 8.0  expect WHEEL_SPEED_FR age_ms < 100
-at 8.0  connect corner_fl
-at 12.0 expect central event:NODE_FOUND >= 1
-at 12.0 expect WHEEL_SPEED_FL age_ms < 100
+# Lost once silent for the node timeout (3 s), at the Central's next 1 Hz
+# check: up to 4 s after the cable is pulled.
+at 8.5  expect central event:NODE_LOST >= 1
+at 8.5  expect WHEEL_SPEED_FL age_ms > 1000
+at 8.5  expect TEMP_BRAKE_FL age_ms > 1000
+at 8.5  expect WHEEL_SPEED_FR age_ms < 100
+at 8.5  connect corner_fl
+at 12.5 expect central event:NODE_FOUND >= 1
+at 12.5 expect WHEEL_SPEED_FL age_ms < 100
 
-# An open brake IR thermometer is SENSOR_FAULT on that channel only.
-at 12.0 open TEMP_BRAKE_BR
-at 12.5 expect TEMP_BRAKE_BR reason == SENSOR_FAULT
-at 12.5 expect WHEEL_SPEED_BR valid == 1
-at 12.5 expect corner_br state == DEGRADED
-at 13.0 close TEMP_BRAKE_BR
-at 14.0 expect TEMP_BRAKE_BR valid == 1
-at 14.0 expect log intact == 1
-end 14.0
+# An open brake IR thermometer is SENSOR_FAULT on that channel only; the
+# node's DEGRADED state comes with its next 1 Hz heartbeat.
+at 12.5 open TEMP_BRAKE_BR
+at 13.0 expect TEMP_BRAKE_BR reason == SENSOR_FAULT
+at 13.0 expect WHEEL_SPEED_BR valid == 1
+at 14.0 expect corner_br state == DEGRADED
+at 14.0 close TEMP_BRAKE_BR
+at 15.0 expect TEMP_BRAKE_BR valid == 1
+at 15.0 expect log intact == 1
+end 15.0

@@ -70,6 +70,7 @@ Headers are in `lbrlib/components/*/include/lbr/`; each has the full contract in
 | `lbr_gt`, `lbr_lt` | compare to a limit, giving an `lbr_bool` |
 | `lbr_and`, `lbr_or`, `lbr_not` | logic that claims only what it knows |
 | `lbr_above(&state, x, on, off)`, `lbr_below(&state, x, on, off)` | alarms with hysteresis |
+| `lbr_max_valid(xs, n, &missing)`, `lbr_above_any(&state, xs, n, on, off)` | a group of sensors of one kind: one missing never hides what the others see |
 | `lbr_lowpass(&filter, x, alpha)` with `static lbr_filter filter;` | first-order low-pass |
 | `lbr_i32_to_f32(x)` | |
 | `lbr_status_name(st)`, `lbr_status_from_reason(reason)` | |

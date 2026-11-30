@@ -104,6 +104,45 @@ static void h_gw_lock(void *ctx, lbr_gw_lock_t which)
     (void)which; /* single-threaded simulation */
 }
 
+static size_t h_gw_keep_load(void *ctx, const char *task, uint8_t *buf, size_t cap)
+{
+    hal_ctx_t *c = ctx;
+    for (size_t i = 0; i < LBR_LOGIC_MAX_TASKS; i++) {
+        const sim_keep_t *k = &c->s->keep[i];
+        if (k->len > 0 && k->len <= cap && strcmp(k->task, task) == 0) {
+            memcpy(buf, k->data, k->len);
+            sim_trace(c->s, c->n, "nvs.read", "lbr_logic/%s: %u bytes", task, (unsigned)k->len);
+            return k->len;
+        }
+    }
+    return 0;
+}
+
+static bool h_gw_keep_save(void *ctx, const char *task, const uint8_t *buf, size_t len)
+{
+    hal_ctx_t  *c    = ctx;
+    sim_keep_t *free = NULL;
+    for (size_t i = 0; i < LBR_LOGIC_MAX_TASKS; i++) {
+        sim_keep_t *k = &c->s->keep[i];
+        if (k->len > 0 && strcmp(k->task, task) == 0) {
+            free = k;
+            break;
+        }
+        if (k->len == 0 && free == NULL) {
+            free = k;
+        }
+    }
+    if (free == NULL || len == 0 || len > sizeof free->data || strlen(task) >= sizeof free->task) {
+        return false;
+    }
+    snprintf(free->task, sizeof free->task, "%s", task);
+    memcpy(free->data, buf, len);
+    free->len = len;
+    c->s->keep_writes++;
+    sim_trace(c->s, c->n, "nvs.write", "lbr_logic/%s: %u bytes", task, (unsigned)len);
+    return true;
+}
+
 static bool h_wifi_send(void *ctx, const uint8_t *pkt, size_t len)
 {
     hal_ctx_t *c = ctx;
@@ -141,6 +180,8 @@ const lbr_gw_hal_t k_gw_hal = {
     .lock            = h_gw_lock,
     .unlock          = h_gw_lock,
     .log             = h_log,
+    .keep_load       = h_gw_keep_load,
+    .keep_save       = h_gw_keep_save,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -205,20 +246,67 @@ static void k_unmount(void *ctx)
     lf_close(ctx);
 }
 
+static void session_name(const sim_node_t *n, uint32_t no, char *out, size_t cap)
+{
+    if (n->is_gateway) {
+        snprintf(out, cap, "%08u.lbrlog", (unsigned)no);
+    } else {
+        snprintf(out, cap, "%s-%04u.lbrlog", n->name, (unsigned)no);
+    }
+}
+
+static bool file_exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+/* The next session file of node n, numbered upward like the card's and never
+ * over an existing file: a run into an out dir that holds earlier runs' logs
+ * continues after the highest number there (found by probing upward until
+ * SESSION_SCAN_GAP numbers in a row are free), and any file still in the way
+ * is skipped. */
+#define SESSION_SCAN_GAP 64u
+#define SESSION_NO_MAX   99999999u
+
+static bool next_session_file(sim_t *s, sim_node_t *n, char *path, size_t cap)
+{
+    char name[sizeof n->log_name];
+    if (!n->session_scanned) {
+        n->session_scanned = true;
+        for (uint32_t no = n->session_no + 1u, free_run = 0;
+             free_run < SESSION_SCAN_GAP && no < SESSION_NO_MAX; no++) {
+            session_name(n, no, name, sizeof name);
+            path_in_out(s, name, path, cap);
+            if (file_exists(path)) {
+                n->session_no = no;
+                free_run      = 0;
+            } else {
+                free_run++;
+            }
+        }
+    }
+    while (n->session_no < SESSION_NO_MAX) {
+        n->session_no++;
+        session_name(n, n->session_no, n->log_name, sizeof n->log_name);
+        path_in_out(s, n->log_name, path, cap);
+        if (!file_exists(path)) {
+            return true;
+        }
+    }
+    sim_note(s, "%s: no free session file number left in %s", n->name, s->out_dir);
+    return false;
+}
+
 static bool k_open_file(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEPER_NAME_MAX])
 {
     hal_ctx_t  *c = ctx;
     sim_t      *s = c->s;
     sim_node_t *n = &s->nodes[c->n];
     char        path[512];
-    n->session_no++;
-    if (n->is_gateway) {
-        snprintf(n->log_name, sizeof n->log_name, "%08u.lbrlog", (unsigned)n->session_no);
-    } else {
-        snprintf(n->log_name, sizeof n->log_name, "%s-%04u.lbrlog", n->name,
-                 (unsigned)n->session_no);
+    if (!next_session_file(s, n, path, sizeof path)) {
+        return false;
     }
-    path_in_out(s, n->log_name, path, sizeof path);
     n->log_file = fopen(path, "wb");
     if (n->log_file == NULL) {
         sim_note(s, "cannot create %s: %s", path, strerror(errno));
@@ -233,6 +321,28 @@ static bool k_open_file(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEP
     return true;
 }
 
+/* A session that could not start (its SESSION record failed): remove the
+ * file and reuse its number, as the card does. */
+static void k_discard_file(void *ctx, const char name[LBR_LOG_KEEPER_NAME_MAX])
+{
+    hal_ctx_t  *c = ctx;
+    sim_t      *s = c->s;
+    sim_node_t *n = &s->nodes[c->n];
+    char        path[512];
+    path_in_out(s, name, path, sizeof path);
+    if (remove(path) != 0) {
+        sim_note(s, "cannot remove %s: %s", path, strerror(errno));
+        return;
+    }
+    if (strcmp(name, n->log_name) == 0 && n->session_no > 0) {
+        n->session_no--;
+    }
+    sim_trace(s, c->n, "sd.discard", "%s (session did not start)", name);
+    if (!s->quiet || n->is_gateway) {
+        sim_note(s, "%s: SD session %s did not start, file removed", n->name, name);
+    }
+}
+
 static void k_event(void *ctx, uint16_t code, bool fault)
 {
     hal_ctx_t *c = ctx;
@@ -245,10 +355,11 @@ static void k_event(void *ctx, uint16_t code, bool fault)
 }
 
 static const lbr_log_keeper_hal_t k_keeper_hal = {
-    .mount     = k_mount,
-    .unmount   = k_unmount,
-    .open_file = k_open_file,
-    .on_event  = k_event,
+    .mount        = k_mount,
+    .unmount      = k_unmount,
+    .open_file    = k_open_file,
+    .on_event     = k_event,
+    .discard_file = k_discard_file,
 };
 
 void keeper_start(sim_t *s, int i, lbr_logger_t *log, const char *config_text)

@@ -1,0 +1,26 @@
+# Fuel used since the refuel survives a reboot and a power cycle of the
+# Central (car logic state in its flash), but the total is then marked
+# incomplete: fuel burned while the Central was down was never counted.
+# LOGIC RESET fuel (at a refuel) zeroes it and makes it complete again.
+at 0.0  drive race
+at 8.0  expect out:Fuel/UsedMl value > 2
+at 8.0  expect out:Fuel/UsedComplete value == 1
+at 8.0  reboot central
+at 14.0 expect out:Fuel/UsedMl value > 2
+at 14.0 expect out:Fuel/UsedMl status == OK
+at 14.0 expect out:Fuel/UsedComplete value == 0
+at 14.0 power central off
+at 15.0 power central on
+at 21.0 expect out:Fuel/UsedMl value > 3
+at 21.0 expect out:Fuel/UsedComplete value == 0
+at 21.0 logic RESET fuel
+at 21.5 expect out:Fuel/UsedMl value < 1
+at 21.5 expect out:Fuel/UsedComplete value == 1
+# The reset is in flash too: a reboot right after it does not bring the old
+# total back.
+at 22.0 reboot central
+at 28.0 expect out:Fuel/UsedMl value < 8
+at 28.0 expect out:Fuel/UsedMl value > 0
+at 28.0 expect out:Fuel/UsedComplete value == 0
+at 28.0 expect log intact == 1
+end 28.0

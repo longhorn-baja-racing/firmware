@@ -22,6 +22,7 @@
 #include "lbr/frames.h"
 #include "lbr/health.h"
 #include "lbr/logging.h"
+#include "lbr/logic.h"
 #include "lbr/nodes.h"
 #include "lbr/packet.h"
 #include "lbr/protocol.h"
@@ -620,6 +621,19 @@ static int mem_ok(void *ctx)
     return 0;
 }
 
+/* SESSION payload fields (a log's, or a live stream's without config text). */
+static void json_session_fields(buf_t *j, const uint8_t *p, size_t len)
+{
+    jf(j, "\"format_version\": %u, \"protocol_version\": %u, \"fw_version\": %lu, ", lbr_get_u16(p),
+       lbr_get_u16(p + 2), (unsigned long)lbr_get_u32(p + 4));
+    jf(j, "\"catalog_hash\": %lu, \"config_crc\": %lu, \"node_id\": %u, ",
+       (unsigned long)lbr_get_u32(p + 8), (unsigned long)lbr_get_u32(p + 12), p[16]);
+    jf(j, "\"reset_reason\": %u, \"boot_count\": %lu, \"start_time_us\": %llu, ", p[17],
+       (unsigned long)lbr_get_u32(p + 20), (unsigned long long)lbr_get_u64(p + 24));
+    jf(j, "\"config_text\": ");
+    json_str(j, (const char *)p + LBR_LOG_SESSION_FIXED, len - LBR_LOG_SESSION_FIXED);
+}
+
 static void json_log_record(buf_t *j, lbr_bus_decoder_t *dec, const lbr_log_record_t *r)
 {
     static const char *const names[] = {
@@ -628,20 +642,30 @@ static void json_log_record(buf_t *j, lbr_bus_decoder_t *dec, const lbr_log_reco
         [LBR_REC_LOSS] = "LOSS",       [LBR_REC_TEXT] = "TEXT",
         [LBR_REC_END] = "END",
     };
-    const char *name = r->type <= LBR_REC_END && names[r->type] ? names[r->type] : "?";
+    const char *name = r->type == LBR_REC_KEEP                    ? "KEEP"
+                       : r->type <= LBR_REC_END && names[r->type] ? names[r->type]
+                                                                  : "?";
     jf(j, "{\"offset\": %lu, \"type\": \"%s\"", (unsigned long)r->offset, name);
     const uint8_t *p = r->payload;
     switch (r->type) {
         case LBR_REC_SESSION:
-            jf(j, ", \"format_version\": %u, \"protocol_version\": %u, \"fw_version\": %lu, ",
-               lbr_get_u16(p), lbr_get_u16(p + 2), (unsigned long)lbr_get_u32(p + 4));
-            jf(j, "\"catalog_hash\": %lu, \"config_crc\": %lu, \"node_id\": %u, ",
-               (unsigned long)lbr_get_u32(p + 8), (unsigned long)lbr_get_u32(p + 12), p[16]);
-            jf(j, "\"reset_reason\": %u, \"boot_count\": %lu, \"start_time_us\": %llu, ", p[17],
-               (unsigned long)lbr_get_u32(p + 20), (unsigned long long)lbr_get_u64(p + 24));
-            jf(j, "\"config_text\": ");
-            json_str(j, (const char *)p + LBR_LOG_SESSION_FIXED, r->len - LBR_LOG_SESSION_FIXED);
+            jf(j, ", ");
+            json_session_fields(j, p, r->len);
             break;
+        case LBR_REC_KEEP: {
+            static const char *const kinds[] = {"restored", "reset"};
+            lbr_keep_rec_t           k;
+            lbr_keep_decode(p, r->len, &k);
+            jf(j, ", \"t_us\": %llu, \"keep\": \"%s\", \"task\": ", (unsigned long long)k.t_us,
+               kinds[k.kind]);
+            json_str(j, k.task, strlen(k.task));
+            jf(j, ", \"state\": \"");
+            for (size_t i = 0; i < k.len; i++) {
+                jf(j, "%02x", k.data[i]);
+            }
+            jf(j, "\"");
+            break;
+        }
         case LBR_REC_SAMPLE: {
             lbr_sample_t s;
             lbr_sample_decode(p, r->len, &s);
@@ -707,6 +731,13 @@ static void gen_session_log(buf_t *bin, buf_t *j)
     for (size_t i = 0; i < 3; i++) {
         lbr_log_append_sample(&lg, &s[i]);
     }
+    /* Car logic state restored at boot (fuel used: 1234.5 mL, started and gap). */
+    lbr_keep_rec_t keep = {.t_us = 1500000, .kind = LBR_KEEP_RESTORED, .task = "fuel", .len = 16};
+    lbr_put_u64(keep.data, 0x40934A0000000000ull); /* 1234.5 as an IEEE double */
+    lbr_put_u32(keep.data + 8, 3);
+    uint8_t keep_rec[LBR_KEEP_REC_MAX];
+    lbr_log_append_raw(&lg, LBR_REC_KEEP, keep_rec,
+                       lbr_keep_encode(&keep, keep_rec, sizeof keep_rec));
     lbr_can_frame_t bf[BUS_SET_MAX];
     uint64_t        bt[BUS_SET_MAX];
     uint8_t         bfl[BUS_SET_MAX];
@@ -772,6 +803,10 @@ static void pkt_rec(uint8_t type, const uint8_t *p, size_t len, void *vctx)
     } else if (type == LBR_REC_TEXT) {
         jf(c->j, ", \"text\": ");
         json_str(c->j, (const char *)p, len);
+    } else if (type == LBR_REC_SESSION && len >= LBR_LOG_SESSION_FIXED) {
+        jf(c->j, ", \"session\": {");
+        json_session_fields(c->j, p, len);
+        jf(c->j, "}");
     }
     jf(c->j, "}");
 }
@@ -795,6 +830,17 @@ static void gen_stream(buf_t *bin, buf_t *j)
         lbr_pkt_builder_t b;
         lbr_pkt_begin(&b, pkt, sizeof pkt, LBR_LINK_USB, LBR_NODE_CENTRAL, 0, 7000000 + k);
         if (k == 0) {
+            /* The SESSION record a live stream carries: the log's, without
+             * config text; config_crc stays the full config's. */
+            lbr_log_session_t ss = {.fw_version    = LBR_FW_VERSION,
+                                    .node_id       = LBR_NODE_CENTRAL,
+                                    .reset_reason  = LBR_RESET_BROWNOUT,
+                                    .boot_count    = 42,
+                                    .start_time_us = 1500000};
+            uint8_t           srec[LBR_LOG_SESSION_FIXED];
+            lbr_log_encode_session(&ss, srec, sizeof srec);
+            lbr_put_u32(srec + 12, 0x1234ABCDu);
+            lbr_pkt_add(&b, LBR_REC_SESSION, srec, sizeof srec);
             for (size_t i = 0; i < 6 && i < bn; i++) {
                 uint8_t rec[LBR_CAN_FRAME_REC_SIZE];
                 lbr_can_frame_rec_encode(bt[i], bfl[i], &bf[i], rec, sizeof rec);

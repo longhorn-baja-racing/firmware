@@ -37,13 +37,14 @@ ENC_SIZE = {"i16": 2, "u16": 2, "u8": 1, "i32": 4, "u32": 4}
 TYPES = ("f32", "i32", "u32", "bool", "status")
 UNITS = (
     "none", "m_per_s2", "rad_per_s", "deg_c", "rpm", "m_per_s", "percent", "deg_e7",
-    "meter", "degree", "count", "microstrain", "unix_s", "bitmask", "ml_per_min",
+    "meter", "degree", "count", "microstrain", "unix_s", "bitmask", "ml_per_min", "ml",
+    "km_per_h",
 )
 UNIT_TEXT = {
     "none": "", "m_per_s2": "m/s^2", "rad_per_s": "rad/s", "deg_c": "degC", "rpm": "rpm",
     "m_per_s": "m/s", "percent": "%", "deg_e7": "deg*1e-7", "meter": "m", "degree": "deg",
     "count": "count", "microstrain": "ue", "unix_s": "unix_s", "bitmask": "bitmask",
-    "ml_per_min": "mL/min",
+    "ml_per_min": "mL/min", "ml": "mL", "km_per_h": "km/h",
 }
 ROLES = ("central", "cockpit")
 # How a slot is read (slot "input"); the role binds these itself.

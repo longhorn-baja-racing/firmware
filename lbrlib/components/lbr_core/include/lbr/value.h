@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "lbr/protocol.h"
@@ -136,6 +137,27 @@ static inline lbr_f32 lbr_f32_missing(lbr_status st)
 [[nodiscard]] lbr_bool lbr_and(lbr_bool a, lbr_bool b);
 [[nodiscard]] lbr_bool lbr_or(lbr_bool a, lbr_bool b);
 [[nodiscard]] lbr_bool lbr_not(lbr_bool a);
+
+/*
+ * Several inputs that measure the same kind of thing (four brake
+ * thermometers), any of which may be missing. One dead sensor must not hide
+ * a hot brake that another one sees:
+ *
+ *   lbr_max_valid: the largest of the inputs that are available (OK and a
+ *                  number). Unavailable only when none is, with the first
+ *                  input's status. `missing` (may be NULL) gets LBR_OK when
+ *                  every input was available, else the status of the first
+ *                  one that was not: the value is then a lower bound (the
+ *                  missing ones could be higher). The age is the oldest of
+ *                  the inputs used.
+ *   lbr_above_any: lbr_above over the inputs. On (and OK) as soon as an
+ *                  available input says so, even when others are missing.
+ *                  Off (and OK) only when every input is available and the
+ *                  alarm is off. Otherwise unknown, with the status of the
+ *                  first missing input, and the alarm keeps its state.
+ */
+[[nodiscard]] lbr_f32  lbr_max_valid(const lbr_f32 *xs, size_t n, lbr_status *missing);
+[[nodiscard]] lbr_bool lbr_above_any(bool *state, const lbr_f32 *xs, size_t n, float on, float off);
 
 /* A filter's memory: declare one as `static lbr_filter f;` (zero = empty). */
 typedef struct {

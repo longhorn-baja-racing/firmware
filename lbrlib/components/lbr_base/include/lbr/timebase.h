@@ -19,7 +19,10 @@
  */
 
 #define LBR_TIME_STEP_THRESHOLD_US 2000
-#define LBR_TIME_MAX_RATE_PPB      500000 /* +/- 500 ppm crystal error bound */
+/* The servo's rate correction is relative to the Central's crystal: each
+ * crystal is within +/-500 ppm, so a node and the Central can differ by up
+ * to 1000 ppm. */
+#define LBR_TIME_MAX_RATE_PPB 1000000
 
 /* ------------------------------------------------------------------------ */
 /* Pure servo (host-tested)                                                  */

@@ -28,7 +28,9 @@ typedef enum {
     LBR_VAL_COUNT_
 } lbr_value_type_t;
 
-/* Canonical units (display metadata lives in the dashboard). */
+/* Canonical units (display metadata lives in the dashboard). Append-only:
+ * the numbers are on the wire (catalog, KEY records); a reader shows a code
+ * it does not know as its number. */
 typedef enum {
     LBR_UNIT_NONE = 0,
     LBR_UNIT_M_PER_S2,
@@ -45,6 +47,8 @@ typedef enum {
     LBR_UNIT_UNIX_S,
     LBR_UNIT_BITMASK,
     LBR_UNIT_ML_PER_MIN,
+    LBR_UNIT_ML,       /* 15: mL (fuel used) */
+    LBR_UNIT_KM_PER_H, /* 16: km/h (vehicle speed for the driver and the pit) */
     LBR_UNIT_COUNT_
 } lbr_unit_t;
 
@@ -179,6 +183,7 @@ typedef enum {
     LBR_REC_KEY   = 0x20, /* a car-logic output's id, type, unit, and name (lbr/logic.h) */
     LBR_REC_VALUE = 0x21, /* one value of a car-logic output (lbr/logic.h) */
     LBR_REC_TICK  = 0x22, /* when the Central's logic and heartbeat ran (lbr/replay.h) */
+    LBR_REC_KEEP  = 0x23, /* car-logic state restored at boot, or a task reset (lbr/logic.h) */
 
     LBR_REC_FILE_INFO  = 0x10, /* transport only: log listing entry */
     LBR_REC_FILE_CHUNK = 0x11, /* transport only: log dump data */

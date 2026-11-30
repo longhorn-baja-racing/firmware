@@ -1,0 +1,17 @@
+# Every crystal inside its +/-500 ppm bound, but the Central at one end and
+# nodes at the other: 1000 ppm apart. The servo's rate correction is relative
+# to the Central, so it must reach 1000 ppm (LBR_TIME_MAX_RATE_PPB).
+at 0.0  drift central -500
+at 0.0  drift powertrain 500
+at 0.0  drift stress 300
+at 0.0  drift corner_fl -500
+at 0.0  drift corner_br 480
+at 10.0 expect powertrain sync_err_us < 50
+at 10.0 expect stress sync_err_us < 50
+at 10.0 expect corner_fl sync_err_us < 50
+at 10.0 expect corner_br sync_err_us < 50
+at 10.0 expect can steps == 0
+at 30.0 expect can sync_err_us < 50
+at 30.0 expect can steps == 0
+at 30.0 expect all state == RUN
+end 30.0

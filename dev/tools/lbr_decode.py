@@ -14,13 +14,18 @@ and every CAN data frame layout (the frame table) come from catalog.json,
 never from tables in this file.
 
 Usage:
-  lbr_decode.py log FILE.lbr [--json]
+  lbr_decode.py log FILE.lbr [--json] [--force]
   lbr_decode.py csv FILE.lbr [--out FILE.csv]
-  lbr_decode.py stream FILE [--json]
-  lbr_decode.py serial PORT [--baud N] [--cmd "STAT"|"LIST"|"DUMP name"] [--out FILE]
+  lbr_decode.py stream FILE [--json] [--force]
+  lbr_decode.py serial PORT [--baud N] [--cmd "STAT"|"LIST"|"DUMP name"] [--out FILE] [--force]
       (--baud only matters on a UART0 bridge, e.g. central_s3; the car Central's
       USB-C is the C5's native USB, which ignores it)
   lbr_decode.py --selftest [FIXTURES_DIR]
+
+A log or stream whose SESSION record names a different catalog hash or
+protocol version than --catalog is refused (its signal names would be wrong);
+--force decodes it anyway, with a warning. Exit status: 0 ok, 1 refused or
+not a log, 2 usage.
 """
 
 import argparse
@@ -53,9 +58,12 @@ ENC_UNAVAIL = {"i16": -32768, "u16": 0xFFF8, "u8": 0xF8, "i32": -2147483648, "u3
 ENC_FMT = {"i16": "<h", "u16": "<H", "u8": "<B", "i32": "<i", "u32": "<I"}
 
 REC_NAMES = {1: "SESSION", 2: "SAMPLE", 3: "HEALTH", 4: "CAN_FRAME", 5: "LOSS", 6: "TEXT",
-             7: "END", 0x20: "KEY", 0x21: "VALUE", 0x22: "TICK"}
-REC_KEY, REC_VALUE, REC_TICK = 0x20, 0x21, 0x22
+             7: "END", 0x20: "KEY", 0x21: "VALUE", 0x22: "TICK", 0x23: "KEEP"}
+REC_SESSION, REC_KEY, REC_VALUE, REC_TICK, REC_KEEP = 1, 0x20, 0x21, 0x22, 0x23
 TICK_KINDS = ["start", "logic", "heartbeat"]
+KEEP_KINDS = ["restored", "reset"]
+# Events after which a node's sample counters start a new timeline (gap tracking).
+NEW_TIMELINE_EVENTS = ("BOOT", "TIME_SYNCED", "TIME_STEP")
 # Car logic output status (lbr_status, lbrlib/components/lbr_core/include/lbr/value.h).
 OUTPUT_STATUS = ["OK", "UNSPECIFIED", "NOT_FITTED", "NO_DATA", "SENSOR_FAULT", "OUT_OF_RANGE",
                  "NOT_CALIBRATED", "BUS_ERROR", "STALE", "NODE_LOST", "NODE_MISSING", "BAD_MATH"]
@@ -209,7 +217,7 @@ def grid_index(counter, rx_us, period):
 
 class BusDecoder:
     """Which nodes' clocks are on the shared time base, from the heartbeats
-    and boot / lost / found events seen so far (docs/can-ids.md)."""
+    and boot events seen so far (docs/can-ids.md)."""
 
     NOT_SYNCED = 0x01
 
@@ -220,14 +228,13 @@ class BusDecoder:
         self.central = central_id(cat)
 
     def forget_sync(self, source, value):
-        """A node that booted, or was lost or found again, is not synced
-        until its next heartbeat says so."""
-        name = self.cat.events.get(value & 0xFFFF)
-        if name not in ("BOOT", "NODE_LOST", "NODE_FOUND"):
+        """A node that booted is not synced until its next heartbeat says
+        so. Lost and found (an unplugged cable) changes nothing: the node
+        kept its disciplined clock, so its backlog is on the shared base."""
+        if self.cat.events.get(value & 0xFFFF) != "BOOT":
             return
-        node = source if name == "BOOT" else value >> 16
-        if is_can_node(self.cat, node):
-            self.hb[node] = self.NOT_SYNCED
+        if is_can_node(self.cat, source):
+            self.hb[source] = self.NOT_SYNCED
 
     def synced(self, node):
         if node == self.central:
@@ -419,14 +426,38 @@ def decode_log_record(cat, dec, offset, rtype, p):
                 "error": str(e), "payload": p.hex()}
 
 
+def decode_session(p):
+    """SESSION payload. On a live stream it has no config text (docs/protocol.md)."""
+    (fmt, proto, fw, chash, ccrc, node, reset, _, boots, start) = struct.unpack_from("<HHIIIBBHIQ", p)
+    return {"format_version": fmt, "protocol_version": proto, "fw_version": fw,
+            "catalog_hash": chash, "config_crc": ccrc, "node_id": node,
+            "reset_reason": reset, "boot_count": boots, "start_time_us": start,
+            "config_text": p[SESSION_FIXED:].decode("latin-1")}
+
+
+def session_problems(cat, s):
+    """Why a SESSION record does not match this catalog, or [] if it does."""
+    out = []
+    if s["protocol_version"] != cat.raw["protocol_version"]:
+        out.append("protocol version %d, this decoder's catalog is for %d"
+                   % (s["protocol_version"], cat.raw["protocol_version"]))
+    if s["catalog_hash"] != cat.raw["catalog_hash"]:
+        out.append("catalog hash %u != catalog.json %u" % (s["catalog_hash"], cat.raw["catalog_hash"]))
+    return out
+
+
+def decode_keep(p):
+    t, kind, nlen = struct.unpack_from("<QBB", p)
+    if kind >= len(KEEP_KINDS) or nlen == 0 or 10 + nlen > len(p):
+        raise ValueError("bad KEEP record")
+    return {"t_us": t, "keep": KEEP_KINDS[kind], "task": p[10:10 + nlen].decode("ascii"),
+            "state": p[10 + nlen:].hex()}
+
+
 def decode_log_record_content(cat, dec, offset, rtype, p):
     d = {"offset": offset, "type": REC_NAMES.get(rtype, "?")}
-    if rtype == 1:
-        (fmt, proto, fw, chash, ccrc, node, reset, _, boots, start) = struct.unpack_from("<HHIIIBBHIQ", p)
-        d.update({"format_version": fmt, "protocol_version": proto, "fw_version": fw,
-                  "catalog_hash": chash, "config_crc": ccrc, "node_id": node,
-                  "reset_reason": reset, "boot_count": boots, "start_time_us": start,
-                  "config_text": p[SESSION_FIXED:].decode("latin-1")})
+    if rtype == REC_SESSION:
+        d.update(decode_session(p))
     elif rtype == REC_SAMPLE:
         d["sample"] = decode_sample(cat, p)
     elif rtype == REC_HEALTH:
@@ -447,6 +478,8 @@ def decode_log_record_content(cat, dec, offset, rtype, p):
         t, kind, can_up, timeout = struct.unpack_from("<QBBH", p)
         d.update({"t_us": t, "tick": TICK_KINDS[kind] if kind < len(TICK_KINDS) else "kind%d" % kind,
                   "can_up": can_up, "node_timeout_ms": timeout})
+    elif rtype == REC_KEEP:
+        d.update(decode_keep(p))
     return d
 
 
@@ -457,9 +490,11 @@ def decode_output_record(cat, dec, rtype, p):
     if rtype == REC_KEY:
         kid, vtype, unit = struct.unpack_from("<HBB", p)
         units, types = cat.raw["units"], cat.raw["value_types"]
+        # A unit code this catalog does not know is shown as its number (the
+        # list is append-only; never guess).
         key = {"key_id": kid, "key": p[4:].decode("ascii", "replace"),
                "value_type": types[vtype] if vtype < len(types) else "type%d" % vtype,
-               "unit": units[unit] if unit < len(units) else ""}
+               "unit": units[unit] if unit < len(units) else str(unit)}
         dec.keys[kid] = key
         return dict(key)
     t, kid, st, bits = struct.unpack_from("<QHBI", p)
@@ -480,6 +515,82 @@ def decode_log(cat, data):
     records = [decode_log_record(cat, dec, off, t, p) for off, t, p in r]
     return {"records": records, "truncated_tail": r.truncated_tail,
             "corrupt_regions": r.corrupt_regions, "skipped_bytes": r.skipped_bytes}
+
+
+class GapTracker:
+    """Real per-stream sample losses, by the rules of docs/protocol.md
+    ("Counting sample gaps"): a stream is (source node, signal); only samples
+    on the shared time base with a real counter count (synced, not
+    seq_inferred); a SESSION record of another boot restarts every stream, a node's BOOT,
+    TIME_SYNCED, or TIME_STEP event restarts that node's streams, and an
+    unsynced sample restarts its own. A jump of the grid index then is a loss
+    (k - prev - 1 samples), a repeat or a step back is out of order."""
+
+    def __init__(self, cat):
+        self.cat = cat
+        self.last = {}
+        self.gaps = self.missing = self.out_of_order = 0
+        self.per_stream = {}  # (source, signal) -> samples missing
+        self.session = None   # (boot_count, start_time_us) of the last SESSION record
+
+    def restart_all(self):
+        self.last.clear()
+
+    def restart_node(self, node):
+        for key in [k for k in self.last if k[0] == node]:
+            del self.last[key]
+
+    def event(self, d):
+        if d.get("event") in NEW_TIMELINE_EVENTS:
+            self.restart_node(d["source"])
+
+    def record(self, r):
+        """A decoded log record (or packet record dict)."""
+        if r.get("type") == "SESSION" or "session" in r:
+            # A live stream repeats its SESSION record: only another boot restarts.
+            sess = r.get("session", r)
+            ident = (sess.get("boot_count"), sess.get("start_time_us"))
+            if ident != self.session:
+                self.session = ident
+                self.restart_all()
+        elif "sample" in r:
+            self.sample(r["sample"])
+        elif "frame" in r:
+            for smp in r["frame"].get("samples", []):
+                self.sample(smp)
+
+    def sample(self, d):
+        if "event" in d or d["signal"] in self.cat.event_ids:
+            self.event(d)
+            return
+        key = (d["source"], d["signal"])
+        if not d["synced"] or d["seq_inferred"]:
+            self.last.pop(key, None)  # its seq is not on the shared grid
+            return
+        k, prev = d["seq"], self.last.get(key)
+        if prev is None:
+            self.last[key] = k
+            return
+        delta = (k - prev) & 0xFFFFFFFF
+        if delta >= 0x80000000 or delta == 0:
+            self.out_of_order += 1  # keep the newest as the baseline
+            return
+        self.last[key] = k
+        if delta > 1:
+            self.gaps += 1
+            self.missing += delta - 1
+            self.per_stream[key] = self.per_stream.get(key, 0) + delta - 1
+
+    def summary(self, limit=8):
+        lines = ["sample gaps: %d gap(s), %d sample(s) missing, %d out of order"
+                 % (self.gaps, self.missing, self.out_of_order)]
+        worst = sorted(self.per_stream.items(), key=lambda kv: -kv[1])[:limit]
+        for (src, sig), n in worst:
+            info = self.cat.signals.get(sig)
+            lines.append("  %-14s %-22s %d missing" % (
+                self.cat.nodes.get(src, "node%d" % src),
+                info["name"] if info else "signal_0x%04x" % sig, n))
+        return lines
 
 
 # --------------------------------------------------------------------------
@@ -548,8 +659,15 @@ def decode_packet_records(cat, dec, records):
             d["text"] = p.decode("latin-1")
         elif rtype in (REC_KEY, REC_VALUE):
             d.update(decode_output_record(cat, dec, rtype, p))
+        elif rtype == REC_SESSION and len(p) >= SESSION_FIXED:
+            d["session"] = decode_session(p)
         out.append(d)
     return out
+
+
+def stream_sessions(out):
+    """SESSION records of a decoded stream, in order."""
+    return [r["session"] for pkt in out["packets"] for r in pkt["records"] if "session" in r]
 
 
 def decode_stream(cat, data):
@@ -610,6 +728,7 @@ class CsvExporter:
         self.logger = ""
         self.catalog_checked = 0
         self.tick_records = 0
+        self.gaps = GapTracker(cat)
         self.time_sync_frames = self.time_follow_up_frames = self.update_data_frames = 0
         self.upd = cat.raw["update"]
         self.commands = {c["code"]: c["name"] for c in cat.raw["commands"]}
@@ -685,6 +804,7 @@ class CsvExporter:
 
     def record(self, offset, rtype, p):
         r = decode_log_record(self.cat, self.dec, offset, rtype, p)
+        self.gaps.record(r)
         kind = r["type"]
         if kind == "SESSION":
             self.t_us = r["start_time_us"]
@@ -723,6 +843,9 @@ class CsvExporter:
             pass  # names the output ids; the values carry the name
         elif kind == "TICK":
             self.tick_records += 1  # replay timing (lbr_replay): counted, not listed
+        elif kind == "KEEP":
+            self.t_us = r["t_us"]
+            self.row(self.t_us, "logic", self.logger, r["keep"], r["task"])
         elif kind == "VALUE":
             self.t_us = r["t_us"]
             value = "" if not r["ok"] else (int(r["value"]) if r["value_type"] == "bool"
@@ -742,10 +865,17 @@ class CsvExporter:
                      ("time_sync_frames", self.time_sync_frames),
                      ("time_follow_up_frames", self.time_follow_up_frames),
                      ("update_data_frames", self.update_data_frames),
-                     ("catalog_checked", self.catalog_checked)):
+                     ("catalog_checked", self.catalog_checked),
+                     ("sample_gaps", self.gaps.gaps),
+                     ("samples_missing", self.gaps.missing),
+                     ("samples_out_of_order", self.gaps.out_of_order)):
             self.row(self.t_us, "integrity", self.logger, k, v)
         if self.tick_records:
             self.row(self.t_us, "integrity", self.logger, "tick_records", self.tick_records)
+
+
+class NotALog(Exception):
+    pass
 
 
 def export_csv(cat, data, out):
@@ -755,6 +885,8 @@ def export_csv(cat, data, out):
     for offset, rtype, p in r:
         x.record(offset, rtype, p)
         n += 1
+    if n == 0:
+        raise NotALog("no valid log record in %d bytes: not an LBR log" % len(data))
     x.finish(r, n)
 
 
@@ -813,6 +945,77 @@ def selftest(fixtures):
     export_csv(cat, read("session.lbr"), out)
     checks.append(("csv export", out.getvalue() == read("session.csv").decode("utf-8")))
 
+    # A live stream's SESSION record (no config text) is checked like a log's.
+    sessions = stream_sessions(decode_stream(cat, read("stream_usb.bin")))
+    checks.append(("stream session", len(sessions) == 1 and sessions[0]["config_text"] == "" and
+                   session_problems(cat, sessions[0]) == []))
+
+    # Another catalog or protocol is refused, never silently mislabelled.
+    other = Catalog(os.path.join(fixtures, "catalog.json"))
+    other.raw["catalog_hash"] ^= 1
+    log = decode_log(other, read("session.lbr"))
+    refused = False
+    try:
+        check_log(other, log, force=False)
+    except Refused:
+        refused = True
+    checks.append(("log catalog mismatch refused", refused and
+                   any("--force" in w for w in check_log(other, log, force=True))))
+    try:
+        export_csv(other, read("session.lbr"), io.StringIO())
+        checks.append(("csv catalog mismatch refused", False))
+    except CatalogMismatch:
+        checks.append(("csv catalog mismatch refused", True))
+
+    # Garbage is not a log: refused with a reason, not an empty success.
+    garbage = bytes(range(256)) * 8
+    try:
+        export_csv(cat, garbage, io.StringIO())
+        checks.append(("garbage refused", False))
+    except NotALog:
+        refused = False
+        try:
+            check_log(cat, decode_log(cat, garbage), force=True)
+        except Refused:
+            refused = True
+        checks.append(("garbage refused", refused))
+
+    # A unit code from a newer catalog shows as its number.
+    unknown = decode_output_record(cat, BusDecoder(cat), REC_KEY,
+                                   struct.pack("<HBB", 1, 1, 200) + b"New/Thing")
+    checks.append(("unknown unit code", unknown["unit"] == "200"))
+
+    # Sample gaps (docs/protocol.md "Counting sample gaps").
+    def smp(src, k, synced=True, sig=0x0200, inferred=False):
+        return {"signal": sig, "source": src, "synced": synced, "seq_inferred": inferred, "seq": k}
+
+    def event(src, name):
+        return {"signal": cat.by_name["EVENT"], "source": src, "event": name, "synced": True,
+                "seq_inferred": False, "seq": 0}
+
+    g = GapTracker(cat)
+    for d in [smp(2, 5, synced=False), smp(2, 900, synced=False),  # local clock: not counted
+              smp(2, 1000), smp(2, 1001), smp(2, 1004),            # 2 lost
+              event(2, "TIME_SYNCED"), smp(2, 50), smp(2, 51),      # new epoch: a new baseline
+              smp(2, 51),                                           # repeated
+              smp(2, 60, inferred=True), smp(2, 52),                # no counter: not counted
+              smp(3, 7), event(3, "BOOT"), smp(3, 2, synced=False), smp(3, 3), smp(3, 5),
+              event(5, "NODE_FOUND"), smp(5, 10), smp(5, 11)]:
+        g.sample(d)
+    g.record({"type": "SESSION", "boot_count": 7, "start_time_us": 0})
+    g.sample(smp(2, 10))  # a new session: a new baseline
+    g.sample(smp(2, 11))
+    g.record({"type": 1, "session": {"boot_count": 7, "start_time_us": 0}})  # repeated
+    g.sample(smp(2, 14))  # same boot: still one stream, 2 lost
+    checks.append(("sample gaps", (g.gaps, g.missing, g.out_of_order) == (3, 5, 1) and
+                   g.per_stream == {(2, 0x0200): 4, (3, 0x0200): 1}))
+
+    # Live link sequence: lost, duplicate, and restart (a Central reboot) apart.
+    ls = LinkSeq()
+    got = [ls.step(q) for q in (0xFFFFFFFE, 0xFFFFFFFF, 2, 2, 3, 0, 1)]
+    checks.append(("link sequence", got == [("first", 0), ("ok", 0), ("lost", 2), ("duplicate", 1),
+                                            ("ok", 0), ("restart", 0), ("ok", 0)]))
+
     for name, ok in checks:
         print("%s %s" % ("PASS" if ok else "FAIL", name))
     return 0 if all(ok for _, ok in checks) else 1
@@ -828,9 +1031,45 @@ def print_sample(cat, d, prefix=""):
         cat.value(d), "" if d["synced"] else "  [unsynced time]"))
 
 
-def cmd_log(cat, path, as_json):
+class Refused(Exception):
+    """The input cannot be decoded faithfully (not a log, another catalog)."""
+
+
+def read_input(path):
     with open(path, "rb") as f:
-        out = decode_log(cat, f.read())
+        return f.read()
+
+
+def check_log(cat, out, force):
+    """Refuse a log that is not one, or whose catalog is not ours (unless
+    --force: then say so loudly). Returns the warnings to print."""
+    recs = out["records"]
+    if not recs:
+        raise Refused("no valid log record found: not an LBR log (or wholly corrupt)")
+    warnings = []
+    sessions = [r for r in recs if r["type"] == "SESSION"]
+    if not sessions:
+        warnings.append("no SESSION record (the start of the file is lost?): protocol version "
+                        "and catalog not checked")
+    for s in sessions:
+        problems = session_problems(cat, s)
+        if problems and not force:
+            raise Refused("%s: pass --catalog with the catalog.json of the firmware that wrote "
+                          "it (or --force to decode it anyway, mislabelled)" % "; ".join(problems))
+        warnings += ["DECODED ANYWAY (--force): %s; names may be wrong" % p for p in problems]
+    return warnings
+
+
+def cmd_log(cat, path, as_json, force):
+    out = decode_log(cat, read_input(path))
+    warnings = check_log(cat, out, force)
+    for w in warnings:
+        print("!! %s" % w, file=sys.stderr)
+    gaps = GapTracker(cat)
+    for r in out["records"]:
+        gaps.record(r)
+    out["sample_gaps"] = {"gaps": gaps.gaps, "samples_missing": gaps.missing,
+                          "out_of_order": gaps.out_of_order}
     if as_json:
         json.dump(out, sys.stdout, indent=1)
         return
@@ -847,46 +1086,101 @@ def cmd_log(cat, path, as_json):
                 r["t_us"], "output", r["key"],
                 ("%s %s" % (r["value"], r["unit"])).strip() if r["ok"] else
                 "unavailable (%s)" % r["status"]))
+        elif r["type"] == "KEEP":
+            print("%12d us  logic %s %s" % (r["t_us"], r["task"], r["keep"]))
         elif r["type"] in ("KEY", "TICK"):
             pass
         elif r["type"] != "CAN_FRAME":
             print({k: v for k, v in r.items() if k != "offset"})
     print("-- %d records, %d corrupt regions (%d bytes skipped), truncated tail %d bytes" % (
         len(out["records"]), out["corrupt_regions"], out["skipped_bytes"], out["truncated_tail"]))
+    for line in gaps.summary():
+        print("-- " + line)
 
 
-def cmd_stream(cat, path, as_json):
-    with open(path, "rb") as f:
-        out = decode_stream(cat, f.read())
-    json.dump(out, sys.stdout, indent=1) if as_json else print(
-        "%d packets, %d bad frames" % (len(out["packets"]), out["bad_frames"]))
+def cmd_stream(cat, path, as_json, force):
+    data = read_input(path)
+    out = decode_stream(cat, data)
+    if data and not out["packets"]:
+        raise Refused("no valid packet in %d bytes: not a USB/WiFi stream capture" % len(data))
+    for s in stream_sessions(out):
+        problems = session_problems(cat, s)
+        if problems and not force:
+            raise Refused("stream SESSION: %s: pass --catalog with the matching catalog.json "
+                          "(or --force)" % "; ".join(problems))
+        for p in problems:
+            print("!! DECODED ANYWAY (--force): %s" % p, file=sys.stderr)
+    if as_json:
+        json.dump(out, sys.stdout, indent=1)
+        return
+    gaps = GapTracker(cat)
+    for pkt in out["packets"]:
+        for r in pkt["records"]:
+            gaps.record(r)
+    print("%d packets, %d bad frames, %d SESSION record(s)%s" % (
+        len(out["packets"]), out["bad_frames"], len(stream_sessions(out)),
+        "" if stream_sessions(out) else " (catalog not checked: firmware before 2026-11-30?)"))
+    for line in gaps.summary():
+        print("-- " + line)
 
 
 def cmd_csv(cat, path, out_path):
     out_path = out_path or os.path.splitext(path)[0] + ".csv"
-    with open(path, "rb") as f:
-        data = f.read()
+    data = read_input(path)
     try:
         with open(out_path, "w", encoding="utf-8", newline="") as out:
             export_csv(cat, data, out)
-    except CatalogMismatch as e:
+    except (CatalogMismatch, NotALog) as e:
         os.remove(out_path)
-        sys.exit("%s: %s" % (path, e))
+        raise Refused(str(e)) from None
     print("wrote %s" % out_path)
 
 
-def cmd_serial(cat, port, baud, cmd, out_path):
+class LinkSeq:
+    """Packet sequence of one live link (docs/protocol.md "Transport packets"):
+    the next number is in order, a repeat is a duplicate, a small jump is
+    packets lost, and a step back or a huge jump is the sender starting its
+    count again (the Central rebooted, the link was reset)."""
+
+    MAX_LOSS = 1 << 16  # more than this many at once is not a gap but a restart
+
+    def __init__(self):
+        self.last = None
+
+    def step(self, seq):
+        """('ok' | 'lost' | 'duplicate' | 'restart' | 'first', count)."""
+        prev, self.last = self.last, seq
+        if prev is None:
+            return "first", 0
+        delta = (seq - prev) & 0xFFFFFFFF
+        if delta == 1:
+            return "ok", 0
+        if delta == 0:
+            self.last = prev
+            return "duplicate", 1
+        if delta <= self.MAX_LOSS:
+            return "lost", delta - 1
+        return "restart", 0
+
+
+def cmd_serial(cat, port, baud, cmd, out_path, force):
     try:
         import serial  # pyserial
     except ImportError:
-        sys.exit("serial mode needs pyserial: pip install pyserial")
-    link = serial.Serial(port, baud, timeout=0.2)
-    if cmd:
-        link.write((cmd + "\n").encode("ascii"))
+        raise Refused("serial mode needs pyserial: pip install pyserial") from None
+    try:
+        link = serial.Serial(port, baud, timeout=0.2)
+    except (serial.SerialException, OSError, ValueError) as e:
+        raise Refused("cannot open serial port %s: %s" % (port, e)) from None
     out = open(out_path, "wb") if out_path else None
-    buf, last_seq, got_crc, got_bytes = bytearray(), None, 0, 0
+    buf, got_crc, got_bytes = bytearray(), 0, 0
+    seq = LinkSeq()
+    lost = duplicates = restarts = 0
+    session, mislabel = None, False
     dec = BusDecoder(cat)
     try:
+        if cmd:
+            link.write((cmd + "\n").encode("ascii"))
         while True:
             buf += link.read(4096)
             *frames, rest = bytes(buf).split(b"\0")
@@ -903,17 +1197,41 @@ def cmd_serial(cat, port, baud, cmd, out_path):
                     if text is not None:
                         print("| %s" % text)
                     continue
-                if last_seq is not None and (hdr["seq"] - last_seq) & 0xFFFFFFFF != 1:
-                    print("!! %d packet(s) lost on the link" % (((hdr["seq"] - last_seq) & 0xFFFFFFFF) - 1))
-                last_seq = hdr["seq"]
+                prev_seq = seq.last
+                what, n = seq.step(hdr["seq"])
+                if what == "lost":
+                    lost += n
+                    print("!! %d packet(s) lost on the link (%d so far)" % (n, lost))
+                elif what == "duplicate":
+                    duplicates += 1
+                    print("!! duplicate packet seq %d (%d so far), skipped" % (hdr["seq"], duplicates))
+                    continue
+                elif what == "restart":
+                    restarts += 1
+                    print("!! the sender restarted its packet count (seq %d after %d): the Central "
+                          "rebooted or the link was reset; not counted as lost" % (hdr["seq"], prev_seq))
+                    dec = BusDecoder(cat)  # a new boot: nothing known about the nodes yet
                 for rtype, p in records:
-                    if rtype == REC_TEXT:
+                    if rtype == REC_SESSION and len(p) >= SESSION_FIXED:
+                        s = decode_session(p)
+                        if session is None or (s["boot_count"], s["start_time_us"]) != (
+                                session["boot_count"], session["start_time_us"]):
+                            problems = session_problems(cat, s)
+                            mislabel = bool(problems) and not force
+                            print("-- SESSION: Central boot %d, protocol %d, catalog %u%s" % (
+                                s["boot_count"], s["protocol_version"], s["catalog_hash"],
+                                (": " + "; ".join(problems)) if problems else " (matches)"))
+                            if mislabel:
+                                print("!! not decoding samples: pass --catalog with the matching "
+                                      "catalog.json (or --force)")
+                        session = s
+                    elif rtype == REC_TEXT:
                         text = p.decode("latin-1")
                         print(text)
                         if out and text.startswith("ERR"):
                             out.close()
-                            sys.exit("dump failed: %s (the file on disk is incomplete)" % text)
-                    elif rtype == REC_CAN_FRAME:
+                            raise Refused("dump failed: %s (the file on disk is incomplete)" % text)
+                    elif rtype == REC_CAN_FRAME and not mislabel:
                         d = decode_can_record(cat, dec, p)
                         for smp in d.get("samples", []):
                             print_sample(cat, smp)
@@ -929,14 +1247,22 @@ def cmd_serial(cat, port, baud, cmd, out_path):
                         if out:
                             out.close()
                             if crc != got_crc:
-                                sys.exit("dump damaged: %d bytes received, crc %08x, the Central "
-                                         "sent crc %08x (packets lost? dump again)"
-                                         % (got_bytes, got_crc, crc))
+                                raise Refused("dump damaged: %d bytes received, crc %08x, the Central "
+                                              "sent crc %08x (packets lost? dump again)"
+                                              % (got_bytes, got_crc, crc))
                             print("dump complete: %d bytes, crc %08x verified" % (got_bytes, crc))
                             return
                         print("dump complete: up to offset %d, crc %08x" % (end, crc))
     except KeyboardInterrupt:
         pass
+    except (serial.SerialException, OSError) as e:
+        raise Refused("the port went away: %s (unplugged, or the board reset?)" % e) from None
+    finally:
+        print("-- link: %d packet(s) lost, %d duplicate(s), %d restart(s)" % (lost, duplicates, restarts))
+        try:
+            link.close()
+        except (serial.SerialException, OSError):
+            pass
 
 
 def main():
@@ -946,6 +1272,8 @@ def main():
     ap.add_argument("mode", nargs="?", choices=["log", "csv", "stream", "serial"])
     ap.add_argument("target", nargs="?")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="decode a log or stream written with another catalog or protocol anyway")
     ap.add_argument("--baud", type=int, default=921600,
                     help="serial: UART0 boards (central_s3, CONFIG_LBR_USB_BAUD); the car "
                          "Central's native USB ignores it")
@@ -953,19 +1281,27 @@ def main():
     ap.add_argument("--out")
     args = ap.parse_args()
 
-    if args.selftest:
-        sys.exit(selftest(args.selftest))
-    if not args.mode or not args.target:
-        ap.error("need a mode and a target (or --selftest)")
-    cat = Catalog(args.catalog)
-    if args.mode == "log":
-        cmd_log(cat, args.target, args.json)
-    elif args.mode == "csv":
-        cmd_csv(cat, args.target, args.out)
-    elif args.mode == "stream":
-        cmd_stream(cat, args.target, args.json)
-    else:
-        cmd_serial(cat, args.target, args.baud, args.cmd, args.out)
+    try:
+        if args.selftest:
+            sys.exit(selftest(args.selftest))
+        if not args.mode or not args.target:
+            ap.error("need a mode and a target (or --selftest)")
+        try:
+            cat = Catalog(args.catalog)
+        except (ValueError, KeyError) as e:
+            raise Refused("catalog %s is not a catalog.json: %s" % (args.catalog, e)) from None
+        if args.mode == "log":
+            cmd_log(cat, args.target, args.json, args.force)
+        elif args.mode == "csv":
+            cmd_csv(cat, args.target, args.out)
+        elif args.mode == "stream":
+            cmd_stream(cat, args.target, args.json, args.force)
+        else:
+            cmd_serial(cat, args.target, args.baud, args.cmd, args.out, args.force)
+    except Refused as e:
+        sys.exit("lbr_decode: %s: %s" % (args.target or args.selftest, e))
+    except OSError as e:  # a missing file or directory, no permission, a directory given
+        sys.exit("lbr_decode: %s" % (e if e.filename else "%s: %s" % (args.target, e)))
 
 
 if __name__ == "__main__":

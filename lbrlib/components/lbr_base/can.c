@@ -411,15 +411,19 @@ bool lbr_bus_decoder_synced(const lbr_bus_decoder_t *d, uint8_t node)
            (d->hb_flags[node] & LBR_HB_ERR_NOT_SYNCED) == 0;
 }
 
-/* A node that booted, or was lost or found again, is not synced until its
- * next heartbeat says so. Otherwise frames from a rebooted node, stamped on
- * its fresh local clock, would be labelled synced by the heartbeat it sent
- * before the reboot. */
+/* A node that booted is not synced until its next heartbeat says so.
+ * Otherwise frames from a rebooted node, stamped on its fresh local clock,
+ * would be labelled synced by the heartbeat it sent before the reboot. BOOT
+ * is a node's first frame after every start, so it always comes first.
+ * NODE_LOST / NODE_FOUND (the Central's view: the node went quiet, it is
+ * back) do not change it: a node unplugged from the bus keeps its
+ * disciplined clock, and the backlog it sends when plugged back in was
+ * sampled on the shared base. */
 static void forget_sync(lbr_bus_decoder_t *d, const lbr_sample_t *ev)
 {
     uint16_t code = (uint16_t)(ev->v.u32 & 0xFFFFu);
-    uint8_t  node = code == LBR_EVT_BOOT ? ev->source : (uint8_t)(ev->v.u32 >> 16);
-    if (code != LBR_EVT_BOOT && code != LBR_EVT_NODE_LOST && code != LBR_EVT_NODE_FOUND) {
+    uint8_t  node = ev->source;
+    if (code != LBR_EVT_BOOT) {
         return;
     }
     if (lbr_node_is_can(node)) {
@@ -479,4 +483,65 @@ size_t lbr_can_frame_rec_decode(const uint8_t *buf, size_t len, uint64_t *t_us, 
     f->dlc = buf[13];
     memcpy(f->data, buf + 14, 8);
     return LBR_CAN_FRAME_REC_SIZE;
+}
+
+/* Exact on-wire bits of a frame: SOF .. CRC with the CRC-15 computed and the
+ * stuff bits counted, plus the fixed tail. */
+static uint16_t crc15_bit(uint16_t crc, unsigned bit)
+{
+    unsigned top = ((crc >> 14) & 1u) ^ bit;
+    crc          = (uint16_t)((crc << 1) & 0x7FFFu);
+    return top ? (uint16_t)(crc ^ 0x4599u) : crc;
+}
+
+uint32_t lbr_can_frame_bits(const lbr_can_frame_t *f)
+{
+    uint8_t  bits[160];
+    unsigned n   = 0;
+    uint32_t id  = f->id & 0x7FFu; /* LBR uses standard 11-bit ids only */
+    uint8_t  dlc = f->dlc > 8 ? 8 : f->dlc;
+
+    bits[n++] = 0; /* SOF */
+    for (int i = 10; i >= 0; i--) {
+        bits[n++] = (uint8_t)((id >> i) & 1u);
+    }
+    bits[n++] = 0; /* RTR */
+    bits[n++] = 0; /* IDE: standard frame */
+    bits[n++] = 0; /* r0 */
+    for (int i = 3; i >= 0; i--) {
+        bits[n++] = (uint8_t)((dlc >> i) & 1u);
+    }
+    for (unsigned b = 0; b < dlc; b++) {
+        for (int i = 7; i >= 0; i--) {
+            bits[n++] = (uint8_t)((f->data[b] >> i) & 1u);
+        }
+    }
+    uint16_t crc = 0;
+    for (unsigned i = 0; i < n; i++) {
+        crc = crc15_bit(crc, bits[i]);
+    }
+    for (int i = 14; i >= 0; i--) {
+        bits[n++] = (uint8_t)((crc >> i) & 1u);
+    }
+
+    /* Stuffing from SOF to the end of the CRC: after five equal bits the
+     * transmitter inserts the complement, which counts towards the next run. */
+    uint32_t total = 0;
+    unsigned run   = 0;
+    uint8_t  last  = 2;
+    for (unsigned i = 0; i < n; i++) {
+        if (bits[i] == last) {
+            run++;
+        } else {
+            last = bits[i];
+            run  = 1;
+        }
+        total++;
+        if (run == 5) {
+            total++;
+            last = (uint8_t)!last;
+            run  = 1;
+        }
+    }
+    return total + 13u; /* CRC delimiter, ACK, ACK delimiter, EOF, intermission */
 }
