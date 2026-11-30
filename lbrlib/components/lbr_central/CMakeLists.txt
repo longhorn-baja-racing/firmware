@@ -5,7 +5,8 @@ idf_component_register(
     SRC_DIRS "."
     INCLUDE_DIRS "include"
     REQUIRES lbr_base lbr_core lbr_hw lbr_links
-    PRIV_REQUIRES esp_app_format app_update esp_timer esp_system nvs_flash freertos log
+    PRIV_REQUIRES esp_app_format app_update esp_driver_gpio esp_timer esp_system nvs_flash freertos
+                  log
 )
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/warnings.cmake")
 lbr_apply_warnings(${COMPONENT_LIB})

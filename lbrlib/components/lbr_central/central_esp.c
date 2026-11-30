@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -24,6 +25,7 @@
 #include "lbr/timebase.h"
 #include "lbr/transport_links.h"
 #include "lbr/update.h"
+#include "lbr/update_esp.h"
 #include "lbr/version.h"
 #include "lbr/wlink.h"
 #include "lbr/wlink_esp.h"
@@ -267,6 +269,59 @@ static void logic_task(void *arg)
     }
 }
 
+/*
+ * A new image (the first boot after a WiFi OTA) confirms itself only once the
+ * Central does its job, else the bootloader takes the old one back:
+ *   - CAN: the TWAI driver running and not bus-off (or no CAN pins set);
+ *   - the SD log: a session file open (or no card fitted: the SD pins unset,
+ *     or the card-detect pin wired and reporting no card).
+ * Not both within LBR_UPDATE_CONFIRM_TIMEOUT_S: the session is closed and the
+ * board rolls back and reboots (docs/deploying.md).
+ */
+static bool    s_ota_pending;
+static bool    s_can_unconfigured;
+static int64_t s_boot_us;
+
+static bool sd_not_fitted(void)
+{
+#if CONFIG_LBR_SD_BUS_SPI
+    if (CONFIG_LBR_SD_SPI_MOSI_GPIO < 0 || CONFIG_LBR_SD_SPI_MISO_GPIO < 0 ||
+        CONFIG_LBR_SD_SPI_SCLK_GPIO < 0 || CONFIG_LBR_SD_SPI_CS_GPIO < 0) {
+        return true;
+    }
+#endif
+    /* Card-detect: low with a card in (the sdspi/sdmmc driver convention). */
+    return CONFIG_LBR_SD_CD_GPIO >= 0 && gpio_get_level(CONFIG_LBR_SD_CD_GPIO) != 0;
+}
+
+static void ota_confirm_tick(void)
+{
+    if (!s_ota_pending) {
+        return;
+    }
+    lbr_can_stats_t cs;
+    lbr_can_bus_get_stats(&cs);
+    char name[LBR_SD_NAME_MAX];
+    lbr_log_service_file_name(name);
+    bool can_ok = s_can_unconfigured || (s_core.can_up && cs.running);
+    bool sd_ok  = name[0] != '\0' || sd_not_fitted();
+    if (can_ok && sd_ok) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        s_ota_pending = false;
+        ESP_LOGI(TAG, "new image confirmed (CAN %s, SD log %s)",
+                 s_can_unconfigured ? "not configured" : "running",
+                 name[0] != '\0' ? name : "not fitted");
+        return;
+    }
+    if (esp_timer_get_time() - s_boot_us > (int64_t)LBR_UPDATE_CONFIRM_TIMEOUT_S * 1000000) {
+        ESP_LOGE(TAG, "new image not healthy after %u s (%s%s): rolling back",
+                 LBR_UPDATE_CONFIRM_TIMEOUT_S, can_ok ? "" : "CAN not running ",
+                 sd_ok ? "" : "no SD session");
+        (void)lbr_log_service_close(1000);
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+}
+
 static void health_task(void *arg)
 {
     (void)arg;
@@ -276,6 +331,7 @@ static void health_task(void *arg)
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(LBR_GW_HEALTH_PERIOD_MS));
         esp_task_wdt_reset();
         lbr_gw_core_heartbeat(&s_core, NULL);
+        ota_confirm_tick();
     }
 }
 
@@ -565,8 +621,17 @@ static void start_links(lbr_gw_links_t *links)
 
 void lbr_central_main(const lbr_central_app_t *app)
 {
-    s_app = app;
+    s_app     = app;
+    s_boot_us = esp_timer_get_time();
     lbr_board_print_mark();
+    esp_ota_img_states_t ota_state;
+    s_ota_pending =
+        esp_ota_get_state_partition(esp_ota_get_running_partition(), &ota_state) == ESP_OK &&
+        ota_state == ESP_OTA_IMG_PENDING_VERIFY;
+    if (s_ota_pending) {
+        ESP_LOGW(TAG, "first boot of a new image: confirming once CAN and the SD log run (%u s)",
+                 LBR_UPDATE_CONFIRM_TIMEOUT_S);
+    }
 
     esp_err_t nvs = nvs_flash_init();
     if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -621,6 +686,7 @@ void lbr_central_main(const lbr_central_app_t *app)
     lbr_can_bus_config_t can = lbr_can_bus_default_config();
     can.accept_all           = true;
     lbr_can_err_t can_rc     = lbr_can_bus_start(&can);
+    s_can_unconfigured       = CONFIG_LBR_CAN_TX_GPIO < 0 || CONFIG_LBR_CAN_RX_GPIO < 0;
 
     lbr_gw_core_start(&s_core, s_log, &links, can_rc == LBR_CAN_OK,
                       can_rc == LBR_CAN_ERR_PINS_UNSET);
@@ -643,9 +709,7 @@ void lbr_central_main(const lbr_central_app_t *app)
     start_optional(logic_task, "gw_logic", 4096, LOGIC_TASK_PRIO);
     lbr_sync_probe_start(); /* bench aid; off unless CONFIG_LBR_SYNC_PROBE_GPIO is set */
 
-    /* Reaching here means the image boots and its services start: confirm it
-     * so the bootloader does not roll an OTA update back. */
-    esp_ota_mark_app_valid_cancel_rollback();
+    /* A new image confirms itself from the health task (ota_confirm_tick). */
 
     for (;;) {
         vTaskDelay(portMAX_DELAY);

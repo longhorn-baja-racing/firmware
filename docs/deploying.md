@@ -311,6 +311,11 @@ with what each node runs, so every node that differs gets the older firmware.
   back to the old firmware on its own. A wheel hub that received another corner's firmware notices
   on its first boot and goes back at once.
 - Update traffic is recorded in the Central's SD log like every other frame.
+- A Central image uploaded over WiFi (`POST /ota`) is refused unless it is the Central's own
+  firmware for the same chip. After the reboot it confirms itself only once CAN runs (not
+  bus-off) and an SD log session is open (or no card is fitted: SD pins unset, or the card-detect
+  pin reports no card); otherwise it goes back to the old firmware after 60 seconds. Without a
+  card-detect pin, put a card in before updating a Central over WiFi.
 
 Wire format: [`can-ids.md`](can-ids.md), "Firmware update". Code: `lbrlib/components/update`
 (node side and Central relay) and `dev/tools/lbr_deploy.py` (laptop side).
