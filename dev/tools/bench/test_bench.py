@@ -192,6 +192,11 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(got, {("LBR_GPS_RX_GPIO", "warn")}, "GPIO %d" % gpio)
         boot = settings.check(ENTRIES, raw(LBR_GPS_RX_GPIO=28), "esp32c5")
         self.assertIn("download mode", boot[0]["text"])
+        # The Central (console on USB): UART0 TX is allowed with a warning about the ROM text.
+        u0 = dict(raw(LBR_CAN_TX_GPIO=11), ESP_CONSOLE_USB_SERIAL_JTAG="y")
+        got = settings.check(ENTRIES, u0, "esp32c5")
+        self.assertEqual([i["level"] for i in got], ["warn"])
+        self.assertIn("U0TXD", got[0]["text"])
         for gpio in (0, 1, 4, 5, 6, 8, 9, 10, 23, 24):  # free on the module
             self.assertEqual(self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5"), set(),
                              "GPIO %d" % gpio)
