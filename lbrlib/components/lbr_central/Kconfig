@@ -10,7 +10,8 @@ menu "LBR Central GPS"
 
     config LBR_GPS_RX_GPIO
         int "GPS RX GPIO (module TX -> ESP32-C5)"
-        range -1 28
+        range -1 28 if IDF_TARGET_ESP32C5
+        range -1 48
         default -1
         help
             -1 = GPS not fitted: the GPS slot reports NOT_FITTED (or simulated
@@ -19,7 +20,8 @@ menu "LBR Central GPS"
 
     config LBR_GPS_TX_GPIO
         int "GPS TX GPIO (ESP32-C5 -> module RX)"
-        range -1 28
+        range -1 28 if IDF_TARGET_ESP32C5
+        range -1 48
         default -1
         help
             Optional; -1 = receive only (the module runs its stored config).
@@ -44,9 +46,15 @@ menu "LBR Central GPS"
         help
             The MAX-M10S has no flash: without backup power (V_BCKP) it
             boots at 9600 baud and 1 Hz every time. With this on, the
-            Central sends it a UBX-CFG-VALSET (RAM and BBR layers) at 9600
-            and again at LBR_GPS_BAUD: UART1 at LBR_GPS_BAUD, 10 Hz, NMEA
-            GGA, RMC, and GSA on, GSV, GLL, and VTG off. It then listens at
+            Central sends it two UBX-CFG-VALSETs (RAM and BBR layers) at
+            9600 and again at LBR_GPS_BAUD, each answered by UBX-ACK: first
+            the signals (GPS, SBAS, QZSS, Galileo on; BeiDou and GLONASS
+            off: with its default BeiDou B1I the module manages only 3 Hz,
+            MAX-M10S data sheet Table 2), then, 0.5 s after that is
+            acknowledged, UART1 at LBR_GPS_BAUD, 10 Hz, NMEA GGA, RMC, and
+            GSA on, GSV, GLL, and VTG off. A refusal (UBX-ACK-NAK) is
+            logged as an error and shows the GPS slot uncalibrated; a
+            refused signal setup drops the rate to 2 Hz. It then listens at
             LBR_GPS_BAUD, falls back to 9600 for a receiver that ignores
             UBX (other makes: they keep working), and repeats the setup
             whenever the NMEA stream stops for 3 s. Needs the GPS TX pin
