@@ -115,7 +115,7 @@ link"). Every other node is on CAN only.
   | cockpit | 8 MB | `car/nodes/cockpit/partitions.csv` | 1 x 6 MB (USB only) | 128 KB |
   | pit receiver | 8 MB | `car/nodes/pit/partitions.csv` | 1 x 6 MB (USB only) | 128 KB |
 
-  Today's images are 0.5 to 1.6 MB. A board flashed with an older table (4 MB, no core dump) needs
+  Today's images are 0.25 to 1.6 MB. A board flashed with an older table (4 MB, no core dump) needs
   one USB flash to get the new one ([`deploying.md`](deploying.md), section 4); updates over CAN
   do not change the table.
 - **Core dumps:** a panic writes an ELF core dump (SHA-256 checked) to the board's `coredump`
