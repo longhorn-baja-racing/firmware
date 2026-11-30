@@ -161,10 +161,20 @@ size_t lbr_lora_policy_build(lbr_lora_policy_t *p, uint64_t now_us, uint8_t sour
     return lbr_pkt_finish(&b);
 }
 
+static uint64_t symbol_us(const lbr_lora_modem_t *m)
+{
+    return ((uint64_t)1u << m->sf) * 1000000u / m->bw_hz;
+}
+
+bool lbr_lora_ldro(const lbr_lora_modem_t *m)
+{
+    return symbol_us(m) > 16000u;
+}
+
 uint32_t lbr_lora_airtime_us(const lbr_lora_modem_t *m, size_t payload_len)
 {
-    uint64_t tsym_us = ((uint64_t)1u << m->sf) * 1000000u / m->bw_hz;
-    int      de      = tsym_us > 16000u ? 1 : 0;
+    uint64_t tsym_us = symbol_us(m);
+    int      de      = lbr_lora_ldro(m) ? 1 : 0;
     int64_t  num =
         8 * (int64_t)payload_len - 4 * m->sf + 28 + (m->crc ? 16 : 0) - (m->implicit ? 20 : 0);
     int64_t den       = 4 * ((int64_t)m->sf - 2 * de);

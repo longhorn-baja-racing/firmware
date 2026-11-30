@@ -1,0 +1,37 @@
+# pit receiver: a Heltec WiFi LoRa 32 V3 (ESP32-S3FN8 + SX1262, 915 MHz) on the
+# pit laptop's USB. NOT a car node: never on CAN, not in car/catalog.toml. It
+# hears the Central's LoRa link and passes every packet to the laptop.
+# Shared settings: car/nodes/sdkconfig.common. Generated sdkconfig is gitignored.
+CONFIG_IDF_TARGET="esp32s3"
+
+# The board's fixed wiring, from Heltec's WiFi_LoRa_32_V3.2_Schematic_Diagram
+# (HTIT-WB32LAF V3.2) and its board support (Heltec_ESP32 board-config.h and
+# sx126x.c): the radio is on GPIO 8-14, its 32 MHz TCXO is powered from DIO3
+# at 1.8 V, DIO2 drives the antenna switch, and a 15 uH inductor on DCC_SW
+# allows the DC-DC regulator. The SX1262 runs from VDD_3V3, not Vext (GPIO 36,
+# OLED and header power), so Vext is left alone. These are vendor wiring, not
+# car pins (those stay TBD in each node's own config).
+CONFIG_LBR_LORA_RADIO_SX126X=y
+CONFIG_LBR_LORA_CS_GPIO=8
+CONFIG_LBR_LORA_SCLK_GPIO=9
+CONFIG_LBR_LORA_MOSI_GPIO=10
+CONFIG_LBR_LORA_MISO_GPIO=11
+CONFIG_LBR_LORA_RST_GPIO=12
+CONFIG_LBR_LORA_BUSY_GPIO=13
+CONFIG_LBR_LORA_DIO1_GPIO=14
+CONFIG_LBR_LORA_TCXO_1V8=y
+CONFIG_LBR_LORA_DIO2_RF_SWITCH=y
+CONFIG_LBR_LORA_SX126X_DCDC=y
+# Frequency, SF, BW, CR, and sync word stay at the LBR defaults: they must
+# match the Central's (CONFIG_LBR_LORA_* in the "LBR live links" menu).
+
+# The USB connector is the on-board CP2102 on UART0 (GPIO 43/44). Boot
+# messages come at 115200; then the app switches the port to
+# CONFIG_LBR_USB_BAUD (921600, what lbr_decode.py serial expects), as the
+# Central does. The S3's own USB pins (GPIO 19/20) only go to the header, so
+# no second console there.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# ESP32-S3FN8: 8 MB flash, no PSRAM. Updated over USB only: one app slot.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP=y
