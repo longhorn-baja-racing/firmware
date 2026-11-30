@@ -209,7 +209,7 @@ def grid_index(counter, rx_us, period):
 
 class BusDecoder:
     """Which nodes' clocks are on the shared time base, from the heartbeats
-    and boot / lost / found events seen so far (docs/can-ids.md)."""
+    and boot events seen so far (docs/can-ids.md)."""
 
     NOT_SYNCED = 0x01
 
@@ -220,14 +220,13 @@ class BusDecoder:
         self.central = central_id(cat)
 
     def forget_sync(self, source, value):
-        """A node that booted, or was lost or found again, is not synced
-        until its next heartbeat says so."""
-        name = self.cat.events.get(value & 0xFFFF)
-        if name not in ("BOOT", "NODE_LOST", "NODE_FOUND"):
+        """A node that booted is not synced until its next heartbeat says
+        so. Lost and found (an unplugged cable) changes nothing: the node
+        kept its disciplined clock, so its backlog is on the shared base."""
+        if self.cat.events.get(value & 0xFFFF) != "BOOT":
             return
-        node = source if name == "BOOT" else value >> 16
-        if is_can_node(self.cat, node):
-            self.hb[node] = self.NOT_SYNCED
+        if is_can_node(self.cat, source):
+            self.hb[source] = self.NOT_SYNCED
 
     def synced(self, node):
         if node == self.central:

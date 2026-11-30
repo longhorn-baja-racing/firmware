@@ -178,8 +178,8 @@ int lbr_can_decode_health_page(const lbr_can_frame_t *f, lbr_health_record_t *h)
  * say: whether its sender's clock was synced. A node is synced while its
  * latest heartbeat lacks LBR_HB_ERR_NOT_SYNCED; the Central always (it is
  * the time master). Nothing heard yet means not synced, and a node's BOOT
- * event, or a NODE_LOST / NODE_FOUND event about it, means not synced until
- * its next heartbeat says otherwise.
+ * event means not synced until its next heartbeat says otherwise. Being lost
+ * and found (an unplugged cable) changes nothing: the node kept its clock.
  */
 typedef struct {
     bool    hb_seen[LBR_NODE_CAN_MAX + 1];

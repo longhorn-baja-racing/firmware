@@ -435,12 +435,19 @@ static void test_bus_decoder_forgets_sync(void)
     lbr_bus_decode(&d, &f, 10, out, 8);
     CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
 
-    /* Lost (and found) nodes, named by the event's arg. */
+    /* Lost and found again (an unplugged cable): the node kept its clock, so
+     * its backlog stays synced. Only its own BOOT says otherwise. */
     e.source = LBR_NODE_CENTRAL;
     e.v.u32  = lbr_event_value(LBR_EVT_NODE_FOUND, LBR_NODE_POWERTRAIN);
     lbr_can_encode_event(&e, &f);
     lbr_bus_decode(&d, &f, 10, out, 8);
-    CHECK(!lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
+    CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
+    /* A BOOT event from the Central about another node (arg) is the
+     * Central's own boot, not that node's. */
+    e.v.u32 = lbr_event_value(LBR_EVT_BOOT, LBR_NODE_POWERTRAIN);
+    lbr_can_encode_event(&e, &f);
+    lbr_bus_decode(&d, &f, 10, out, 8);
+    CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
 
     lbr_can_encode_heartbeat(LBR_NODE_CORNER_BL, LBR_NODE_RUN, 0, &f);
     lbr_bus_decode(&d, &f, 10, out, 8);
@@ -448,6 +455,11 @@ static void test_bus_decoder_forgets_sync(void)
     lbr_bus_decode(&d, &f, 10, out, 8);
     CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_CORNER_BL));
     e.v.u32 = lbr_event_value(LBR_EVT_NODE_LOST, LBR_NODE_CORNER_BL);
+    lbr_can_encode_event(&e, &f);
+    lbr_bus_decode(&d, &f, 10, out, 8);
+    CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_CORNER_BL));
+    e.source = LBR_NODE_CORNER_BL;
+    e.v.u32  = lbr_event_value(LBR_EVT_BOOT, 0);
     lbr_can_encode_event(&e, &f);
     lbr_bus_decode(&d, &f, 10, out, 8);
     CHECK(!lbr_bus_decoder_synced(&d, LBR_NODE_CORNER_BL));

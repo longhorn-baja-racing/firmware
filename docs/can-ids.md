@@ -135,9 +135,13 @@ A frame alone does not say whether its sender's clock was on the shared base. Re
 - a node is synced while its latest heartbeat lacks `NOT_SYNCED`;
 - the Central is always synced (it is the time master);
 - nothing heard yet means not synced;
-- a node's `BOOT` event, or a `NODE_LOST` / `NODE_FOUND` event naming it (arg), clears its synced
-  state until its next heartbeat says so again, so frames from a rebooted node, stamped on its
-  fresh local clock, are not labelled synced by a heartbeat sent before the reboot.
+- a node's `BOOT` event clears its synced state until its next heartbeat says so again, so frames
+  from a rebooted node, stamped on its fresh local clock, are not labelled synced by a heartbeat
+  sent before the reboot (`BOOT` is a node's first frame after every start);
+- `NODE_LOST` / `NODE_FOUND` (the Central's view of a node going quiet and coming back) do not
+  change it: a node unplugged from the bus keeps its disciplined clock, so the backlog it sends
+  when plugged back in was sampled on the shared base and is labelled synced. (Until protocol 6's
+  2026-11-30 revision these events cleared it too, labelling such a backlog `synced = 0`.)
 
 Ids above 0x7FF (11 bits) are never LBR frames, whatever their low bits.
 

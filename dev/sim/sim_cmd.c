@@ -228,9 +228,41 @@ static bool log_metric(sim_t *s, const char *m, double *v)
     lbr_log_reader_t rd;
     lbr_log_record_t rec;
     uint32_t         frames = 0, lost = 0;
+    /* late_unsynced:<node>: samples of that node a log reader labels unsynced
+     * after it had already labelled one synced (a node that never rebooted
+     * should have none). */
+    int               late_node  = -1;
+    uint32_t          late       = 0;
+    bool              was_synced = false;
+    lbr_bus_decoder_t dec;
+    lbr_bus_decoder_init(&dec);
+    if (strncmp(m, "late_unsynced:", 14) == 0) {
+        late_node = sim_node_index(s, m + 14);
+        if (late_node < 0) {
+            free(buf);
+            return false;
+        }
+    }
     lbr_log_reader_init(&rd, buf, got);
     while (lbr_log_reader_next(&rd, &rec)) {
         frames += rec.type == LBR_REC_CAN_FRAME;
+        if (late_node >= 0 && rec.type == LBR_REC_CAN_FRAME) {
+            uint64_t        t_us;
+            uint8_t         fl;
+            lbr_can_frame_t cf;
+            lbr_sample_t    smp[LBR_FRAME_MAX_FIELDS];
+            if (lbr_can_frame_rec_decode(rec.payload, rec.len, &t_us, &fl, &cf) != 0) {
+                size_t ns = lbr_bus_decode(&dec, &cf, t_us, smp, LBR_FRAME_MAX_FIELDS);
+                for (size_t i = 0; i < ns; i++) {
+                    if (smp[i].source != s->nodes[late_node].id || smp[i].signal == LBR_SIG_EVENT ||
+                        smp[i].signal == LBR_SIG_FAULT) {
+                        continue;
+                    }
+                    late += was_synced && !smp[i].synced;
+                    was_synced = was_synced || smp[i].synced;
+                }
+            }
+        }
         if (rec.type == LBR_REC_LOSS && rec.len >= 4) {
             lost += (uint32_t)rec.payload[0] | (uint32_t)rec.payload[1] << 8 |
                     (uint32_t)rec.payload[2] << 16 | (uint32_t)rec.payload[3] << 24;
@@ -243,6 +275,8 @@ static bool log_metric(sim_t *s, const char *m, double *v)
         *v = frames;
     } else if (strcmp(m, "lost") == 0) {
         *v = lost;
+    } else if (late_node >= 0) {
+        *v = late;
     } else {
         return false;
     }
