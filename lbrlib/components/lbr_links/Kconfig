@@ -15,7 +15,22 @@ menu "LBR live links (Central)"
             default 16
     endmenu
 
-    menu "LoRa link (SX127x)"
+    menu "LoRa link"
+        choice LBR_LORA_RADIO
+            prompt "Radio"
+            default LBR_LORA_RADIO_SX126X
+            help
+                The LoRa transceiver on the board. Both talk to each other
+                with the same settings below (frequency, SF, BW, CR, sync
+                word), so a pit receiver on either works with a Central on
+                either.
+
+            config LBR_LORA_RADIO_SX126X
+                bool "SX1262 (SX126x command interface, BUSY + DIO1)"
+            config LBR_LORA_RADIO_SX127X
+                bool "SX1276/77/78/79, RFM95 (SX127x registers, DIO0)"
+        endchoice
+
         config LBR_LORA_SCLK_GPIO
             int "SPI SCLK GPIO"
             range -1 48
@@ -33,13 +48,95 @@ menu "LBR live links (Central)"
             range -1 48
             default -1
         config LBR_LORA_RST_GPIO
-            int "Reset GPIO (-1 = not wired)"
+            int "Reset (NRESET) GPIO (-1 = not wired)"
             range -1 48
             default -1
         config LBR_LORA_DIO0_GPIO
             int "DIO0 GPIO (-1 = poll the IRQ register)"
+            depends on LBR_LORA_RADIO_SX127X
             range -1 48
             default -1
+        config LBR_LORA_BUSY_GPIO
+            int "BUSY GPIO (required)"
+            depends on LBR_LORA_RADIO_SX126X
+            range -1 48
+            default -1
+            help
+                The SX126x holds BUSY high while it processes a command; the
+                host must wait for it low before every SPI transaction
+                (SX1261/2 data sheet 8.3.1). The link does not start while
+                this is -1.
+        config LBR_LORA_DIO1_GPIO
+            int "DIO1 (IRQ) GPIO (-1 = poll the IRQ register)"
+            depends on LBR_LORA_RADIO_SX126X
+            range -1 48
+            default -1
+            help
+                The radio raises DIO1 on TxDone / RxDone / errors. Without it
+                the link reads the IRQ status over SPI every few ms, which
+                takes turns on the bus the SD card shares on the ESP32-C5.
+
+        choice LBR_LORA_TCXO
+            prompt "TCXO supply on DIO3"
+            depends on LBR_LORA_RADIO_SX126X
+            default LBR_LORA_TCXO_NONE
+            help
+                Many SX1262 modules clock the radio from a TCXO powered by
+                the radio's DIO3 pin; the voltage comes from the module's
+                data sheet (the Heltec WiFi LoRa 32 V3: 1.8 V). Choose
+                "none" for a crystal. A wrong choice leaves the radio
+                without a clock (XOSC_START_ERR, nothing sent).
+            config LBR_LORA_TCXO_NONE
+                bool "none (crystal)"
+            config LBR_LORA_TCXO_1V6
+                bool "1.6 V"
+            config LBR_LORA_TCXO_1V7
+                bool "1.7 V"
+            config LBR_LORA_TCXO_1V8
+                bool "1.8 V"
+            config LBR_LORA_TCXO_2V2
+                bool "2.2 V"
+            config LBR_LORA_TCXO_2V4
+                bool "2.4 V"
+            config LBR_LORA_TCXO_2V7
+                bool "2.7 V"
+            config LBR_LORA_TCXO_3V0
+                bool "3.0 V"
+            config LBR_LORA_TCXO_3V3
+                bool "3.3 V"
+        endchoice
+
+        config LBR_LORA_TCXO_MV
+            int
+            default 1600 if LBR_LORA_TCXO_1V6
+            default 1700 if LBR_LORA_TCXO_1V7
+            default 1800 if LBR_LORA_TCXO_1V8
+            default 2200 if LBR_LORA_TCXO_2V2
+            default 2400 if LBR_LORA_TCXO_2V4
+            default 2700 if LBR_LORA_TCXO_2V7
+            default 3000 if LBR_LORA_TCXO_3V0
+            default 3300 if LBR_LORA_TCXO_3V3
+            default 0
+
+        config LBR_LORA_DIO2_RF_SWITCH
+            bool "DIO2 drives the module's RF switch"
+            depends on LBR_LORA_RADIO_SX126X
+            default n
+            help
+                Set when the module's antenna switch is wired to DIO2 (high
+                in TX), as on most SX1262 modules and the Heltec WiFi LoRa
+                32 V3 (SX1261/2 data sheet 13.3.5).
+
+        config LBR_LORA_SX126X_DCDC
+            bool "Use the SX126x DC-DC regulator"
+            depends on LBR_LORA_RADIO_SX126X
+            default y
+            help
+                On when the module fits the DC-DC inductor on DCC_SW (15 uH
+                on the Heltec V3 and most modules); off runs the radio on
+                its LDO only, at about twice the current (data sheet
+                13.1.11). Turning this on without the inductor stops the
+                radio.
 
         config LBR_LORA_FREQ_HZ
             int "Carrier frequency (Hz)"
@@ -65,16 +162,24 @@ menu "LBR live links (Central)"
             default 1
 
         config LBR_LORA_TX_DBM
-            int "TX power (dBm, PA_BOOST)"
+            int "TX power (dBm)"
+            range 2 22 if LBR_LORA_RADIO_SX126X
             range 2 20
             default 17
+            help
+                SX1262: up to +22 dBm (high-power PA). SX127x: up to +20 dBm
+                on PA_BOOST. Mind the antenna gain against the legal EIRP
+                limit for the band.
 
         config LBR_LORA_SYNC_WORD
             hex "Sync word"
             default 0x12
             help
                 0x12 is the private-network sync word; it must match the pit
-                receiver.
+                receiver. On an SX126x the same one-byte value is written as
+                Semtech's two-byte form (0x12 -> 0x1424, 0x34 -> 0x3444), so
+                SX127x and SX126x radios with the same setting hear each
+                other.
     endmenu
 
     menu "WiFi pit link"

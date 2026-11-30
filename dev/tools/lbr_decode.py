@@ -527,6 +527,15 @@ def iter_frames(data):
             start = i + 1
 
 
+def text_frame(frame):
+    """The text of a frame that is a plain text line rather than a packet (a
+    pit receiver's statistics, boot messages at the link's baud), or None."""
+    t = frame.rstrip(b"\r\n")
+    if t and all(0x20 <= c < 0x7F or c == 0x09 for c in t):
+        return t.decode("ascii")
+    return None
+
+
 def decode_packet_records(cat, dec, records):
     out = []
     for rtype, p in records:
@@ -782,6 +791,22 @@ def selftest(fixtures):
     checks.append(("session log", decode_log(cat, read("session.lbr")) == expect("session.json")))
     checks.append(("usb stream", decode_stream(cat, read("stream_usb.bin")) == expect("stream_usb.json")))
 
+    # A pit LoRa receiver interleaves plain text lines, each ended by 0x00, with
+    # the packet frames: every packet still decodes, each line is one rejected
+    # frame, and serial mode can show the lines as text.
+    stream = read("stream_usb.bin")
+    lines = [b"I (812) pit: rx %d lost 0 crc_err 0 hdr_err 0 | rssi -92.5 dBm\n" % i for i in range(3)]
+    frames = list(iter_frames(stream))
+    mixed = lines[0] + b"\0" + b"".join(f + b"\0" + lines[(i + 1) % 3] + b"\0"
+                                       for i, f in enumerate(frames))
+    want = expect("stream_usb.json")
+    got = decode_stream(cat, mixed)
+    checks.append(("stream with text lines",
+                   got["packets"] == want["packets"] and
+                   got["bad_frames"] == want["bad_frames"] + len(frames) + 1 and
+                   text_frame(lines[1]) == lines[1].decode("ascii").rstrip("\n") and
+                   all(text_frame(f) is None for f in frames[1:])))
+
     out = io.StringIO()
     export_csv(cat, read("session.lbr"), out)
     checks.append(("csv export", out.getvalue() == read("session.csv").decode("utf-8")))
@@ -870,7 +895,12 @@ def cmd_serial(cat, port, baud, cmd, out_path):
                 try:
                     hdr, records = parse_packet(cobs_decode(frame))
                 except ValueError:
-                    continue  # boot ROM text, panic output, or line noise
+                    # A text line (a pit receiver's statistics) is shown; boot ROM
+                    # text at another baud, panic output, or line noise is not.
+                    text = text_frame(frame)
+                    if text is not None:
+                        print("| %s" % text)
+                    continue
                 if last_seq is not None and (hdr["seq"] - last_seq) & 0xFFFFFFFF != 1:
                     print("!! %d packet(s) lost on the link" % (((hdr["seq"] - last_seq) & 0xFFFFFFFF) - 1))
                 last_seq = hdr["seq"]

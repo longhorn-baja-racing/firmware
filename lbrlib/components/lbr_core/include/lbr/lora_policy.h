@@ -94,8 +94,15 @@ typedef struct {
     bool     implicit; /* implicit header mode */
 } lbr_lora_modem_t;
 
-/* Time on air of one packet, microseconds (Semtech SX127x formula). Low data
- * rate optimization is applied automatically when a symbol exceeds 16 ms. */
+/* Low data rate optimization: on when a symbol lasts more than 16 ms (SF11 and
+ * SF12 at 125 kHz, SF12 at 250 kHz). Both radios (SX127x RegModemConfig3,
+ * SX126x SetModulationParams) and both ends of the link use this one rule:
+ * transmitter and receiver must agree on it. Semtech recommends LDRO from a
+ * 16.38 ms symbol (SX1261/2 data sheet 6.1.1.4), which these settings meet. */
+bool lbr_lora_ldro(const lbr_lora_modem_t *m);
+
+/* Time on air of one packet, microseconds (Semtech SX127x formula; the SX126x
+ * one is the same for SF7..12). Low data rate optimization per lbr_lora_ldro. */
 uint32_t lbr_lora_airtime_us(const lbr_lora_modem_t *m, size_t payload_len);
 
 /* Earliest next transmit time that keeps the long-run duty cycle at or
