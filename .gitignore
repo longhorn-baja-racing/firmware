@@ -8,7 +8,10 @@ sdkconfig.corner_*
 # per-laptop pin settings exported for a board (applied by dev/tools/lbr_deploy.py)
 sdkconfig.hardware
 managed_components/
+# Managed component locks: ignored except where an app pins its components
+# (the cockpit's LVGL), so a rebuild resolves exactly the committed set.
 dependencies.lock
+!car/nodes/cockpit/dependencies.lock
 
 # Host test build
 build-host/

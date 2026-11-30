@@ -1,2 +1,5 @@
+# Exact version: the cockpit's display must not change under a rebuild. The
+# resolved set is committed in car/nodes/cockpit/dependencies.lock; update both
+# together (bump here, build once, commit the new lock).
 dependencies:
-  lvgl/lvgl: "^9.2.2"
+  lvgl/lvgl: "==9.5.0"
