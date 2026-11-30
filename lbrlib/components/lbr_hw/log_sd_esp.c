@@ -14,6 +14,7 @@
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "lbr/board.h"
 #include "sdkconfig.h"
 #include "sdmmc_cmd.h"
 #if CONFIG_LBR_SD_BUS_SPI
@@ -115,6 +116,13 @@ static lbr_sd_err_t lbr_sd_mount_locked(void)
         }
         return LBR_SD_ERR_PINS_UNSET;
     }
+    if (!lbr_pin_ok("SD MOSI", CONFIG_LBR_SD_SPI_MOSI_GPIO, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("SD MISO", CONFIG_LBR_SD_SPI_MISO_GPIO, 0) ||
+        !lbr_pin_ok("SD SCLK", CONFIG_LBR_SD_SPI_SCLK_GPIO, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("SD CS", CONFIG_LBR_SD_SPI_CS_GPIO, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("SD card detect", CONFIG_LBR_SD_CD_GPIO, LBR_PIN_OPTIONAL)) {
+        return LBR_SD_ERR_PINS_UNSET; /* not usable on this chip (logged once) */
+    }
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     if (!s_spi_bus_ready) {
         spi_bus_config_t bus = {
@@ -143,6 +151,9 @@ static lbr_sd_err_t lbr_sd_mount_locked(void)
     slot.host_id               = host.slot;
     err = esp_vfs_fat_sdspi_mount(LBR_SD_MOUNT_POINT, &host, &slot, &mount_cfg, &s_card);
 #else
+    if (!lbr_pin_ok("SD card detect", CONFIG_LBR_SD_CD_GPIO, LBR_PIN_OPTIONAL)) {
+        return LBR_SD_ERR_PINS_UNSET;
+    }
     sdmmc_host_t        host = SDMMC_HOST_DEFAULT();
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.width               = CONFIG_LBR_SD_SDMMC_4BIT ? 4 : 1;
@@ -350,6 +361,25 @@ lbr_sd_err_t lbr_sd_open_session(lbr_log_storage_t *out, char name[LBR_SD_NAME_M
     mount_lock();
     lbr_sd_err_t r = lbr_sd_open_session_locked(out, name);
     mount_unlock();
+    return r;
+}
+
+lbr_sd_err_t lbr_sd_discard_session(const char *name)
+{
+    if (!lbr_sd_valid_name(name)) {
+        return LBR_SD_ERR_FILE;
+    }
+    char path[64];
+    snprintf(path, sizeof path, LBR_SD_LOG_DIR "/%s", name);
+    mount_lock();
+    lbr_sd_err_t r = LBR_SD_ERR_NOT_MOUNTED;
+    if (s_card != NULL) {
+        r = unlink(path) == 0 ? LBR_SD_OK : LBR_SD_ERR_FILE;
+    }
+    mount_unlock();
+    if (r != LBR_SD_OK) {
+        ESP_LOGW(TAG, "could not remove the unstarted session file %s", path);
+    }
     return r;
 }
 

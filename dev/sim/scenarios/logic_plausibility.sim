@@ -1,0 +1,58 @@
+# Car logic that one bad sensor cannot fool (car/logic, car_logic.h).
+at 0.0  drive race
+
+# One brake IR thermometer dead while another brake overheats: the alarm and
+# the hottest brake still see the hot one; HottestComplete says one is missing.
+at 4.0  open TEMP_BRAKE_FL
+at 4.0  set TEMP_BRAKE_FR 400
+at 6.0  expect out:Alarms/BrakeOverheat value == 1
+at 6.0  expect out:Alarms/BrakeOverheat status == OK
+at 6.0  expect out:Brakes/HottestC value > 390
+at 6.0  expect out:Brakes/HottestC status == OK
+at 6.0  expect out:Brakes/HottestComplete value == 0
+# Cooled down with one still dead: unknown (it could be hot), never "off".
+at 6.0  set TEMP_BRAKE_FR 100
+at 7.0  expect out:Alarms/BrakeOverheat status == SENSOR_FAULT
+at 7.0  close TEMP_BRAKE_FL
+at 7.0  auto TEMP_BRAKE_FR
+at 8.0  expect out:Alarms/BrakeOverheat value == 0
+at 8.0  expect out:Alarms/BrakeOverheat status == OK
+at 8.0  expect out:Brakes/HottestComplete value == 1
+
+# A pulse input cannot tell a broken sensor from a stopped shaft: both read
+# a valid 0. The fuel flow reading 0 while the engine runs is a fault, and
+# the total is incomplete from then on.
+at 8.0  expect out:Fuel/UsedComplete value == 1
+at 8.0  set FUEL_FLOW 0
+at 9.0  expect out:Fuel/UsedMl status == OK
+at 14.0 expect FUEL_FLOW value == 0
+at 14.0 expect out:Fuel/UsedMl status == SENSOR_FAULT
+at 14.0 expect out:Fuel/UsedComplete value == 0
+at 14.0 auto FUEL_FLOW
+at 16.0 expect out:Fuel/UsedMl status == OK
+at 16.0 expect out:Fuel/UsedComplete value == 0
+at 16.0 expect out:CVT/Ratio valid == 1
+
+# The CVT pickup reading 0 while the engine pulls and the car moves: a fault
+# (after a few seconds), not a ratio and not a division by zero.
+at 29.0 set CVT_RPM 0
+at 30.5 expect out:CVT/Ratio status == NO_DATA
+at 36.0 expect out:CVT/Ratio status == SENSOR_FAULT
+at 36.0 auto CVT_RPM
+at 38.0 expect out:CVT/Ratio valid == 1
+
+# Idling in the pit: the CVT clutch is open, so there is no ratio, and
+# nothing is wrong (no fault, fuel counted).
+at 38.0 drive idle
+at 50.0 expect CVT_RPM value == 0
+at 50.0 expect out:CVT/Ratio status == NO_DATA
+at 50.0 expect out:Fuel/UsedMl status == OK
+at 50.0 expect out:Engine/Running value == 1
+# Engine stopped: still no ratio (not BAD_MATH), and no fuel flow is right.
+at 50.0 set ENGINE_RPM 0
+at 50.0 set FUEL_FLOW 0
+at 55.0 expect out:CVT/Ratio status == NO_DATA
+at 55.0 expect out:Engine/Running value == 0
+at 55.0 expect out:Fuel/UsedMl status == OK
+at 55.0 expect log intact == 1
+end 55.0

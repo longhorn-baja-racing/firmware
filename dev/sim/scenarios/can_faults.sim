@@ -8,6 +8,9 @@ at 7.5  expect central event:NODE_LOST >= 1
 at 7.5  expect stress seen == 1
 at 8.0  connect powertrain
 at 9.0  expect powertrain seen == 1
+# Its backlog (frames queued while unplugged) was sampled on the shared
+# clock, which it kept: a log reader labels it synced, not on a local clock.
+at 9.0  expect log late_unsynced:powertrain == 0
 
 at 10.0 busoff stress
 at 12.0 expect stress event:CAN_BUS_OFF >= 1

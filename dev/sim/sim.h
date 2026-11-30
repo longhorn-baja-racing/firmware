@@ -171,8 +171,9 @@ typedef struct {
     bool                sd_inserted;
     uint32_t            sd_fail_writes;
     FILE               *log_file;
-    char                log_name[64]; /* last session file created */
-    uint32_t            session_no;
+    char                log_name[64];    /* last session file created */
+    uint32_t            session_no;      /* last session number used */
+    bool                session_scanned; /* out dir checked for earlier runs' files */
     uint64_t            log_bytes;
     lbr_health_record_t last_health;
 
@@ -204,6 +205,14 @@ typedef struct {
     lbr_lora_modem_t      modem;
     uint16_t              last_lora_records;
 } sim_gw_t;
+
+/* The Central's flash (NVS) for car logic state: survives reboots and power
+ * cycles, like the real one. */
+typedef struct {
+    char    task[LBR_LOGIC_NAME_MAX + 1];
+    uint8_t data[LBR_LOGIC_KEEP_MAX];
+    size_t  len;
+} sim_keep_t;
 
 /* ------------------------------------------------------------------------ */
 /* Vehicle model                                                             */
@@ -241,9 +250,9 @@ typedef struct {
 } sim_value_t;
 
 typedef struct {
-    float value;
-    bool  set;  /* manual override of the model value */
-    bool  open; /* electrical open circuit on this channel */
+    double value;
+    bool   set;  /* manual override of the model value */
+    bool   open; /* electrical open circuit on this channel */
 } sim_override_t;
 
 struct sim {
@@ -259,6 +268,8 @@ struct sim {
     sim_node_t  nodes[SIM_MAX_NODES];
     int         n_nodes;
     sim_gw_t    gw;
+    sim_keep_t  keep[LBR_LOGIC_MAX_TASKS];
+    uint32_t    keep_writes; /* flash writes of car logic state */
     sim_bus_t   bus;
     sim_world_t world;
 
@@ -303,13 +314,12 @@ int sim_node_by_id(const sim_t *s, uint8_t id);
 /* Virtual CAN (vbus.c) */
 /* CONFIG_LBR_CAN_BITRATE: classic CAN at 1 Mbit/s (DAQ-WIRING.md section 6). */
 #define SIM_CAN_BITRATE 1000000u
-void     vbus_init(sim_t *s, uint32_t bitrate);
-bool     vbus_send(sim_t *s, int node, const lbr_can_frame_t *f);
-void     vbus_event(sim_t *s, int kind); /* 0 = arbitrate, 1 = frame end */
-void     vbus_kick(sim_t *s);            /* a queue became non-empty */
-void     vbus_bus_off(sim_t *s, int node);
-void     vbus_recover(sim_t *s, int node);
-uint32_t vbus_frame_bits(const lbr_can_frame_t *f); /* exact, with bit stuffing */
+void vbus_init(sim_t *s, uint32_t bitrate);
+bool vbus_send(sim_t *s, int node, const lbr_can_frame_t *f);
+void vbus_event(sim_t *s, int kind); /* 0 = arbitrate, 1 = frame end */
+void vbus_kick(sim_t *s);            /* a queue became non-empty */
+void vbus_bus_off(sim_t *s, int node);
+void vbus_recover(sim_t *s, int node);
 
 /* Virtual WiFi (sim_platform.c): a datagram from node `from` to node `to` over the
  * cockpit's link. */
@@ -320,6 +330,9 @@ void world_init(sim_world_t *w);
 void world_step(sim_t *s, double dt);
 void world_bind_sensors(sim_t *s, int node);
 bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v);
+/* How `sig` is wired: an lbr_io kind (LBR_IO_PULSE, ...) for an on-chip input,
+ * -1 for a digital part, a receiver, or a computed value. */
+int world_input_kind(const sim_t *s, lbr_signal_id_t sig);
 
 /* Scheduler (sim_core.c) */
 typedef enum {

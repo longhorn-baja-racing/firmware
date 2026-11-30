@@ -2,6 +2,7 @@
 
 #include "lbr/bytes.h"
 #include "lbr/can.h"
+#include "lbr/can_timing.h"
 #include "lbr/nodes.h"
 #include "lbr_test.h"
 
@@ -54,6 +55,19 @@ static void test_sender_map(void)
     /* Worst-case standard frame: 34 + 64 bits, 24 stuff bits, 13 trailer. */
     CHECK_EQ_U(lbr_can_frame_bits_worst(8), 135u);
     CHECK_EQ_U(lbr_can_frame_bits_worst(0), 55u);
+    /* Exact bits from the real payload (values from an independent bit-level
+     * model): never more than the worst case. */
+    lbr_can_frame_t zeros  = {.id = 0x000, .dlc = 8};
+    lbr_can_frame_t alt    = {.id = 0x555, .dlc = 8};
+    lbr_can_frame_t ones   = {.id = 0x7FF, .dlc = 8};
+    lbr_can_frame_t short3 = {.id = 0x123, .dlc = 3, .data = {1, 2, 3}};
+    memset(alt.data, 0x55, 8);
+    memset(ones.data, 0xFF, 8);
+    CHECK_EQ_U(lbr_can_frame_bits(&zeros), 127u);
+    CHECK_EQ_U(lbr_can_frame_bits(&alt), 112u);
+    CHECK_EQ_U(lbr_can_frame_bits(&ones), 126u);
+    CHECK_EQ_U(lbr_can_frame_bits(&short3), 75u);
+    CHECK(lbr_can_frame_bits(&zeros) <= lbr_can_frame_bits_worst(8));
 }
 
 static void test_field_codec(void)
@@ -422,12 +436,19 @@ static void test_bus_decoder_forgets_sync(void)
     lbr_bus_decode(&d, &f, 10, out, 8);
     CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
 
-    /* Lost (and found) nodes, named by the event's arg. */
+    /* Lost and found again (an unplugged cable): the node kept its clock, so
+     * its backlog stays synced. Only its own BOOT says otherwise. */
     e.source = LBR_NODE_CENTRAL;
     e.v.u32  = lbr_event_value(LBR_EVT_NODE_FOUND, LBR_NODE_POWERTRAIN);
     lbr_can_encode_event(&e, &f);
     lbr_bus_decode(&d, &f, 10, out, 8);
-    CHECK(!lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
+    CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
+    /* A BOOT event from the Central about another node (arg) is the
+     * Central's own boot, not that node's. */
+    e.v.u32 = lbr_event_value(LBR_EVT_BOOT, LBR_NODE_POWERTRAIN);
+    lbr_can_encode_event(&e, &f);
+    lbr_bus_decode(&d, &f, 10, out, 8);
+    CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_POWERTRAIN));
 
     lbr_can_encode_heartbeat(LBR_NODE_CORNER_BL, LBR_NODE_RUN, 0, &f);
     lbr_bus_decode(&d, &f, 10, out, 8);
@@ -435,6 +456,11 @@ static void test_bus_decoder_forgets_sync(void)
     lbr_bus_decode(&d, &f, 10, out, 8);
     CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_CORNER_BL));
     e.v.u32 = lbr_event_value(LBR_EVT_NODE_LOST, LBR_NODE_CORNER_BL);
+    lbr_can_encode_event(&e, &f);
+    lbr_bus_decode(&d, &f, 10, out, 8);
+    CHECK(lbr_bus_decoder_synced(&d, LBR_NODE_CORNER_BL));
+    e.source = LBR_NODE_CORNER_BL;
+    e.v.u32  = lbr_event_value(LBR_EVT_BOOT, 0);
     lbr_can_encode_event(&e, &f);
     lbr_bus_decode(&d, &f, 10, out, 8);
     CHECK(!lbr_bus_decoder_synced(&d, LBR_NODE_CORNER_BL));
@@ -461,6 +487,58 @@ static void test_frame_record(void)
     CHECK_EQ_U(lbr_can_frame_rec_decode(buf, sizeof buf, &t, &flags, &o), 0u);
 }
 
+/* ---- bit timing (lbr/can_timing.h) ---------------------------------------- */
+
+static void test_bit_timing(void)
+{
+    lbr_can_timing_t t;
+    /* 1 Mbit/s from 80 MHz (C5 PLL_F80M, S3 APB) at 80 %: 20 quanta of
+     * 50 ns (prescaler 4), sample after 1 + 15 of them, 4 left, SJW 4. */
+    CHECK(lbr_can_timing(80000000u, 1000000u, 800, &t));
+    CHECK_EQ_U(t.brp, 4);
+    CHECK_EQ_U(t.tq_per_bit, 20);
+    CHECK_EQ_U(t.tseg1, 15);
+    CHECK_EQ_U(t.tseg2, 4);
+    CHECK_EQ_U(t.sjw, 4);
+    CHECK_EQ_U(t.sp_permill, 800);
+    CHECK_EQ_U(1u + t.tseg1 + t.tseg2, t.tq_per_bit);
+    /* 75 %: 15 / 20. */
+    CHECK(lbr_can_timing(80000000u, 1000000u, 750, &t));
+    CHECK_EQ_U(t.tseg1, 14);
+    CHECK_EQ_U(t.tseg2, 5);
+    CHECK_EQ_U(t.sp_permill, 750);
+    /* 85 % is the latest the S3's TSEG1 <= 16 allows with 20 quanta. 87.5 %
+     * is exact only with 8 quanta (TSEG2 1, no room to resynchronize) and
+     * 90 % with 20 needs TSEG1 17: refused. */
+    CHECK(lbr_can_timing(80000000u, 1000000u, 850, &t));
+    CHECK_EQ_U(t.tq_per_bit, 20);
+    CHECK_EQ_U(t.tseg1, 16);
+    CHECK_EQ_U(t.tseg2, 3);
+    CHECK_EQ_U(t.sp_permill, 850);
+    CHECK(!lbr_can_timing(80000000u, 1000000u, 875, &t));
+    /* 500 kbit/s: 20 quanta of 100 ns. */
+    CHECK(lbr_can_timing(80000000u, 500000u, 800, &t));
+    CHECK_EQ_U(t.brp, 8);
+    CHECK_EQ_U(t.tq_per_bit, 20);
+    /* Every result fits both cores: even prescaler, TSEG1 <= 16, TSEG2 <= 8. */
+    static const uint32_t rates[] = {125000u, 250000u, 500000u, 800000u, 1000000u};
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        for (uint16_t sp = 750; sp <= 850; sp += 25) {
+            if (lbr_can_timing(80000000u, rates[i], sp, &t)) {
+                CHECK_EQ_U(t.brp % 2u, 0);
+                CHECK(t.tseg1 >= 1 && t.tseg1 <= LBR_CAN_TSEG1_MAX);
+                CHECK(t.tseg2 >= LBR_CAN_TSEG2_MIN && t.tseg2 <= LBR_CAN_TSEG2_MAX);
+                CHECK(t.sjw >= 1 && t.sjw <= t.tseg2 && t.sjw <= LBR_CAN_SJW_MAX);
+                CHECK_EQ_U(80000000u / t.brp / t.tq_per_bit, rates[i]);
+            }
+        }
+    }
+    /* Out of range or not reachable. */
+    CHECK(!lbr_can_timing(80000000u, 1000000u, 400, &t));
+    CHECK(!lbr_can_timing(80000000u, 0, 800, &t));
+    CHECK(!lbr_can_timing(80000000u, 3000000u, 800, &t));
+}
+
 int main(void)
 {
     RUN(test_sender_map);
@@ -476,5 +554,6 @@ int main(void)
     RUN(test_bus_decoder);
     RUN(test_bus_decoder_forgets_sync);
     RUN(test_frame_record);
+    RUN(test_bit_timing);
     TEST_MAIN_END();
 }

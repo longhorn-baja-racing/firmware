@@ -181,15 +181,17 @@ static void test_quaternion_checks(void)
     lbr_bno085_t s;
     lbr_bno085_init(&s, LBR_BNO085_RV_ROTATION);
     uint8_t buf[64];
-    /* Unit quaternion, status 0 (unreliable): NOT_CALIBRATED. */
+    /* Unit quaternion, status 0: with the magnetometer rotation vector that
+     * is the heading's accuracy only, so the quaternion is still reported
+     * (pitch and roll are good); the low accuracy shows in calibrated(). */
     const uint8_t a[] = {0x05, 0, 0x00, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x40, 0, 0};
     size_t        n   = xfer(buf, LBR_SHTP_CH_INPUT, 0, a, sizeof a);
     lbr_bno085_on_transfer(&s, buf, n, 100000);
     fill(&s, 100000, 30000);
     for (size_t i = 6; i < 10; i++) {
-        CHECK(!r[i].valid);
-        CHECK_EQ_U(r[i].reason, LBR_UNAVAIL_NOT_CALIBRATED);
+        CHECK(r[i].valid);
     }
+    CHECK(near(r[6].v.f32, 1.0f));
     CHECK(!lbr_bno085_calibrated(&s));
 
     /* Far from unit length (real = 0.5): OUT_OF_RANGE. */
@@ -227,6 +229,65 @@ static void test_game_rotation_vector(void)
     n                  = xfer(buf, LBR_SHTP_CH_INPUT, 0, rv, sizeof rv);
     lbr_bno085_on_transfer(&s, buf, n, 6000);
     CHECK_EQ_U(s.g[LBR_BNO085_QUAT].reports, 1);
+
+    /* The game rotation vector marked unreliable (status 0: accelerometer
+     * and gyroscope not trusted yet) reads NOT_CALIBRATED. */
+    const uint8_t u[] = {0x08, 1, 0x00, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x40};
+    n                 = xfer(buf, LBR_SHTP_CH_WAKE, 1, u, sizeof u);
+    lbr_bno085_on_transfer(&s, buf, n, 7000);
+    fill(&s, 7000, 30000);
+    for (size_t i = 6; i < 10; i++) {
+        CHECK(!r[i].valid);
+        CHECK_EQ_U(r[i].reason, LBR_UNAVAIL_NOT_CALIBRATED);
+    }
+    CHECK(!lbr_bno085_calibrated(&s));
+}
+
+/* SHTP 1000-3535 2.3.1: the hub numbers every read, so on I2C the 4-byte
+ * header read and the full read that follows use consecutive numbers. */
+static void test_header_read_sequence(void)
+{
+    lbr_bno085_t s;
+    lbr_bno085_init(&s, LBR_BNO085_RV_GAME);
+    uint8_t       buf[64];
+    const uint8_t a[] = {0x01, 0, 0x03, 0, 0, 0, 0, 0, 0, 0};
+    uint8_t       seq = 10;
+    for (int k = 0; k < 5; k++) {
+        size_t n = xfer(buf, LBR_SHTP_CH_INPUT, seq, a, sizeof a);
+        lbr_bno085_on_header(&s, buf); /* header read: seq */
+        n      = xfer(buf, LBR_SHTP_CH_INPUT, (uint8_t)(seq + 1u), a, sizeof a);
+        buf[1] = (uint8_t)(buf[1] | 0x80u); /* the rest, as a continuation */
+        lbr_bno085_on_transfer(&s, buf, n, 1000u * (unsigned)k);
+        seq = (uint8_t)(seq + 2u);
+    }
+    CHECK_EQ_U(s.seq_errors, 0);
+    CHECK_EQ_U(s.packets, 5);
+    /* A hub that repeats the number on the full read is fine too. */
+    for (int k = 0; k < 3; k++) {
+        size_t n = xfer(buf, LBR_SHTP_CH_INPUT, seq, a, sizeof a);
+        lbr_bno085_on_header(&s, buf);
+        lbr_bno085_on_transfer(&s, buf, n, 10000);
+        seq = (uint8_t)(seq + 1u);
+    }
+    CHECK_EQ_U(s.seq_errors, 0);
+    /* A real gap is still counted (once), on the header read. */
+    seq      = (uint8_t)(seq + 3u);
+    size_t n = xfer(buf, LBR_SHTP_CH_INPUT, seq, a, sizeof a);
+    lbr_bno085_on_header(&s, buf);
+    n = xfer(buf, LBR_SHTP_CH_INPUT, (uint8_t)(seq + 1u), a, sizeof a);
+    lbr_bno085_on_transfer(&s, buf, n, 20000);
+    CHECK_EQ_U(s.seq_errors, 1);
+    /* An empty header (nothing queued) is not a transfer. */
+    const uint8_t empty[4] = {0, 0, 0, 0};
+    lbr_bno085_on_header(&s, empty);
+    CHECK(!s.hdr_pending);
+    /* The full read must follow its own header: a transfer on another
+     * channel after a header is checked on its own. */
+    n = xfer(buf, LBR_SHTP_CH_INPUT, (uint8_t)(seq + 2u), a, sizeof a);
+    lbr_bno085_on_header(&s, buf);
+    n = xfer(buf, LBR_SHTP_CH_CONTROL, 77, a, 0);
+    lbr_bno085_on_transfer(&s, buf, n, 30000);
+    CHECK_EQ_U(s.seq_errors, 1); /* control channel not seen before: no error */
 }
 
 static void test_reset_and_control(void)
@@ -324,6 +385,7 @@ int main(void)
     RUN(test_status_and_delay_bits);
     RUN(test_quaternion_checks);
     RUN(test_game_rotation_vector);
+    RUN(test_header_read_sequence);
     RUN(test_reset_and_control);
     RUN(test_counters);
     TEST_MAIN_END();

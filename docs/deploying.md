@@ -75,9 +75,12 @@ repository. `python dev/tools/lbr_deploy.py list` prints the table above.
 
    | Laptop | Command | Port looks like |
    | --- | --- | --- |
-   | Linux | `ls /dev/ttyUSB* /dev/ttyACM*` | `/dev/ttyUSB0` (the car's boards: `/dev/ttyACM0`) |
-   | macOS | `ls /dev/cu.*` | `/dev/cu.usbserial-0001` |
+   | Linux | `ls /dev/ttyUSB* /dev/ttyACM*` | the car's boards (ESP32-C5, built-in USB): `/dev/ttyACM0`; the pit Heltec (CP2102 bridge): `/dev/ttyUSB0` |
+   | macOS | `ls /dev/cu.*` | car boards `/dev/cu.usbmodem1101`; the Heltec `/dev/cu.usbserial-0001` |
    | Windows | Device Manager, "Ports (COM & LPT)" | `COM3` |
+
+   The examples in this guide use `/dev/ttyACM0` for the car's boards and `/dev/ttyUSB0` for the
+   pit receiver; use the port you found.
 
    On Linux, if you get "permission denied" on the port, run `sudo usermod -aG dialout $USER`
    (or `uucp` on Arch-based systems), then log out and back in.
@@ -87,9 +90,20 @@ repository. `python dev/tools/lbr_deploy.py list` prints the table above.
    `car/nodes/<node>/sdkconfig` (for the wheel hubs, `car/nodes/corner/sdkconfig.corner_fl` and so
    on). These files are not in git. **Back them up**: if they are lost, a build has no pins and the
    node reports `NOT_FITTED` / `CAN_PINS_UNSET`.
+   Pins exported for a board as a file go in `car/nodes/<node>/sdkconfig.hardware` (also not in
+   git). The tool adds that file to every build of the node, but an existing `sdkconfig` wins over
+   it, so `build`, `usb`, and `can` refuse while the two disagree and list the settings; run
+   `python dev/tools/lbr_deploy.py build <target> --sync-hardware` to write the exported values
+   into the `sdkconfig`.
+   The tool also refuses when a CAN board's `sdkconfig` has a CAN bit rate other than the car's
+   (1 Mbit/s, the default in `lbrlib/components/lbr_hw/Kconfig`; an `sdkconfig` made before the
+   bus moved to 1 Mbit/s keeps 500 kbit/s), or when the Central and the pit receiver disagree on
+   the LoRa settings, or the Central and the cockpit on WiFi. Fix the setting with `menuconfig`,
+   or delete that `sdkconfig` and build again (note its pins first). `--allow-mismatch` goes ahead
+   anyway: bench tests only.
    Never build a car target with `-DLBR_SDKCONFIG_EXTRA=dev/ci/sdkconfig.linkcheck` into its own
-   build directory: that writes CI's placeholder pins (some on flash pins) and simulated sensors
-   into this file. The bench tool's Settings page flags such pins.
+   build directory: that writes CI's placeholder pins and simulated sensors into this file. The
+   bench tool's Settings page checks pins against the chip.
    An `sdkconfig` made before SD logs were named `NNNNNNNN.lbrlog` keeps writing the old 8.3
    name `NNNNNNNN.LBR` (same format, decoded the same way). To switch the Central to `.lbrlog`,
    run `python dev/tools/lbr_deploy.py menuconfig central` and set Component config, FAT
@@ -119,6 +133,12 @@ Do this once for every new or replacement board, and again only if a release not
 **"USB flash required"** (the flash layout or bootloader changed). Updates over CAN work only after
 this step.
 
+> **USB flash required (2026-11-30):** the partition tables changed (8 MB flash on the nodes, the
+> cockpit, and the pit receiver, 16 MB on the Central, larger app slots, and a core dump
+> partition; [`hardware.md`](hardware.md), "Board and memory"). Every board flashed before this
+> change needs this section once. An update over CAN does not change the table: until a board is
+> USB-flashed it keeps the old 4 MB layout, without a core dump partition.
+
 For each board:
 
 1. **Make sure you have the right target.** For the wheel hubs, the target must match where the
@@ -126,22 +146,23 @@ For each board:
    `corner_br` back right. Label each hub board with its target name. A hub flashed with the
    wrong corner takes that corner's identity on the bus.
 2. Connect the laptop to **that board's** USB port, and find the port (section 3, step 4).
-3. Run (example for the powertrain board on `/dev/ttyUSB0`):
+3. Run (example for the powertrain board on `/dev/ttyACM0`):
 
    ```sh
-   python dev/tools/lbr_deploy.py usb powertrain --port /dev/ttyUSB0
+   python dev/tools/lbr_deploy.py usb powertrain --port /dev/ttyACM0
    ```
 
    This builds the firmware and flashes it. It must end with `DONE: powertrain now runs ...`.
-   If it cannot connect, hold the board's BOOT button, press and release RESET, release BOOT, and
-   run the command again.
+   If it cannot connect, hold the board's BOOT button (GPIO28 on the C5 boards: held low at
+   reset it starts the chip in download mode), press and release RESET, release BOOT, and run the
+   command again. Then press RESET once more after flashing to start the new firmware.
 4. Unplug, and go to the next board.
 
 When every board is flashed, connect the car's CAN harness, power the car, plug the laptop into
 the Central, and check:
 
 ```sh
-python dev/tools/lbr_deploy.py status --port /dev/ttyUSB0
+python dev/tools/lbr_deploy.py status --port /dev/ttyACM0
 ```
 
 Every node must show `confirmed yes`. A node showing `(no answer: not on the bus?)` is not
@@ -177,12 +198,12 @@ powered, not connected to CAN, or has CAN pins not set (section 3, step 5).
    fails, stop: nothing on the car has changed.
 
 3. **Plug the laptop into the Central's USB port** and find the port (section 3, step 4). The
-   examples below use `/dev/ttyUSB0`.
+   examples below use `/dev/ttyACM0`.
 
 4. **Flash the Central:**
 
    ```sh
-   python dev/tools/lbr_deploy.py usb central --port /dev/ttyUSB0
+   python dev/tools/lbr_deploy.py usb central --port /dev/ttyACM0
    ```
 
    It must end with `DONE: central now runs ...`. The Central reboots (about 5 seconds); the other
@@ -191,7 +212,7 @@ powered, not connected to CAN, or has CAN pins not set (section 3, step 5).
 5. **Update the seven CAN nodes:**
 
    ```sh
-   python dev/tools/lbr_deploy.py can --port /dev/ttyUSB0
+   python dev/tools/lbr_deploy.py can --port /dev/ttyACM0
    ```
 
    The tool lists the images, then asks you to confirm the car is parked. Type `yes`. It then runs
@@ -220,7 +241,7 @@ powered, not connected to CAN, or has CAN pins not set (section 3, step 5).
 6. **Check the result:**
 
    ```sh
-   python dev/tools/lbr_deploy.py status --port /dev/ttyUSB0
+   python dev/tools/lbr_deploy.py status --port /dev/ttyACM0
    ```
 
    Every node must show `confirmed yes` and `same as local build`.
@@ -244,6 +265,10 @@ board (section 8).
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `ESP-IDF is not active` | the terminal has no ESP-IDF | run `. ~/.espressif/tools/activate_idf_v6.1.sh` |
+| `CONFIG_LBR_CAN_BITRATE=... but the car's bus runs at 1000000` | that board's local `sdkconfig` is older than the 1 Mbit/s bus | `python dev/tools/lbr_deploy.py menuconfig <target>`, LBR CAN bus, CAN bit rate = 1000000; or delete that `sdkconfig` and build again (note its pins first). Section 3, step 5 |
+| `sdkconfig.hardware sets values its config does not have` | the pins exported for the board differ from its `sdkconfig` | rerun with `--sync-hardware`, or fix the export |
+| `... disagree on the LoRa link` / `on the cockpit link` | the Central and the pit receiver (LoRa) or the cockpit (WiFi) have different settings: they would not hear each other | set the same values in both with `menuconfig`, then build and flash both |
+| a board resets with `PANIC` (Health page, `STAT`, or the session log) | its firmware crashed; the crash is saved in its flash | plug the laptop into that board and run `python dev/tools/lbr_deploy.py coredump <target> --port /dev/ttyACM0` from the same release; send the output to the firmware lead |
 | `no build of <target>` | step 2 was skipped or failed | run `python dev/tools/lbr_deploy.py build` |
 | `cannot open <port>` | wrong port, cable unplugged, or the port is in use (close any serial monitor) | find the port again (section 3, step 4) |
 | `the Central does not answer` | the Central is off, on old firmware, or on another port | check its power; flash it (step 4); check `--port` |
@@ -269,7 +294,7 @@ it.
 3. Run:
 
    ```sh
-   python dev/tools/lbr_deploy.py usb cockpit --port /dev/ttyUSB0
+   python dev/tools/lbr_deploy.py usb cockpit --port /dev/ttyACM0
    ```
 
    It must end with `DONE: cockpit now runs ...`.
@@ -289,10 +314,13 @@ If a release misbehaves, put the last good release on every board:
 ```sh
 git checkout <last good release>
 python dev/tools/lbr_deploy.py build
-python dev/tools/lbr_deploy.py usb central --port /dev/ttyUSB0
-python dev/tools/lbr_deploy.py can --port /dev/ttyUSB0
-python dev/tools/lbr_deploy.py status --port /dev/ttyUSB0
+python dev/tools/lbr_deploy.py usb central --port /dev/ttyACM0
+python dev/tools/lbr_deploy.py can --port /dev/ttyACM0
+python dev/tools/lbr_deploy.py status --port /dev/ttyACM0
 ```
+
+A release from before the 2026-11-30 flash layout change (4 MB tables) must go on over USB to
+every board (section 4), not over CAN: its image expects the old layout.
 
 This is the same as a routine deploy (section 5) with an older commit. The tool compares the build
 with what each node runs, so every node that differs gets the older firmware.
@@ -311,6 +339,19 @@ with what each node runs, so every node that differs gets the older firmware.
   back to the old firmware on its own. A wheel hub that received another corner's firmware notices
   on its first boot and goes back at once.
 - Update traffic is recorded in the Central's SD log like every other frame.
+- A Central image uploaded over WiFi (`POST /ota`) is refused unless it is the Central's own
+  firmware for the same chip. After the reboot it confirms itself only once CAN runs (not
+  bus-off) and an SD log session is open (or no card is fitted: SD pins unset, or the card-detect
+  pin reports no card); otherwise it goes back to the old firmware after 60 seconds. Without a
+  card-detect pin, put a card in before updating a Central over WiFi.
 
-Wire format: [`can-ids.md`](can-ids.md), "Firmware update". Code: `lbrlib/components/update`
-(node side and Central relay) and `dev/tools/lbr_deploy.py` (laptop side).
+- A panic leaves a core dump in the board's `coredump` partition. It survives reboots and
+  updates over CAN until it is read (`lbr_deploy.py coredump`, which runs ESP-IDF's
+  `idf.py coredump-info` with the build's ELF). To read one saved as a file instead:
+  `esptool.py --port <port> read_flash <coredump offset> <size> dump.bin` (offsets in the board's
+  partition table, [`hardware.md`](hardware.md)), then
+  `espcoredump.py info_corefile -t raw -c dump.bin <build dir>/lbr_<app>.elf`.
+
+Wire format: [`can-ids.md`](can-ids.md), "Firmware update". Code: `lbrlib/components/lbr_core/update`
+(node side and Central relay), `lbrlib/components/lbr_hw/update_esp.c` (flash access), and
+`dev/tools/lbr_deploy.py` (laptop side).

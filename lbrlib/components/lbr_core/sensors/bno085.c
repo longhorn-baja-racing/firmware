@@ -263,7 +263,10 @@ void lbr_bno085_on_transfer(lbr_bno085_t *s, const uint8_t *buf, size_t n, uint6
      * CEVA's own receiver ([LIB] shtp.c rxAssemble) starts a new cargo on
      * one too. The driver itself never leaves a transfer half read except an
      * oversized one, which it discards (lbr_bno085_skipped). */
-    if (s->seq_known[h.channel] && h.seq != s->next_seq[h.channel]) {
+    bool after_hdr = s->hdr_pending && h.channel == s->hdr_channel &&
+                     (h.seq == s->hdr_seq || h.seq == (uint8_t)(s->hdr_seq + 1u));
+    s->hdr_pending = false;
+    if (!after_hdr && s->seq_known[h.channel] && h.seq != s->next_seq[h.channel]) {
         s->seq_errors++;
     }
     s->next_seq[h.channel]  = (uint8_t)(h.seq + 1u);
@@ -299,6 +302,23 @@ void lbr_bno085_on_transfer(lbr_bno085_t *s, const uint8_t *buf, size_t n, uint6
         default:
             break; /* gyro-integrated rotation vector: never enabled */
     }
+}
+
+void lbr_bno085_on_header(lbr_bno085_t *s, const uint8_t hdr[LBR_SHTP_HEADER_SIZE])
+{
+    lbr_shtp_header_t h;
+    s->hdr_pending = false;
+    if (!lbr_shtp_parse_header(hdr, &h) || h.len == 0 || h.channel >= LBR_SHTP_CHANNELS) {
+        return;
+    }
+    if (s->seq_known[h.channel] && h.seq != s->next_seq[h.channel]) {
+        s->seq_errors++;
+    }
+    s->next_seq[h.channel]  = (uint8_t)(h.seq + 1u);
+    s->seq_known[h.channel] = true;
+    s->hdr_pending          = true;
+    s->hdr_channel          = h.channel;
+    s->hdr_seq              = h.seq;
 }
 
 void lbr_bno085_skipped(lbr_bno085_t *s, const uint8_t hdr[LBR_SHTP_HEADER_SIZE], bool first)
@@ -346,7 +366,7 @@ void lbr_bno085_fill(const lbr_bno085_t *s, uint64_t now_us, uint64_t stale_us, 
     lbr_unavail_reason_t why  = LBR_UNAVAIL_UNSPECIFIED;
     if (!lbr_bno085_fresh(s, LBR_BNO085_QUAT, now_us, stale_us)) {
         why = LBR_UNAVAIL_NO_DATA;
-    } else if (q->status == 0) {
+    } else if (q->status == 0 && s->rv == LBR_BNO085_RV_GAME) {
         why = LBR_UNAVAIL_NOT_CALIBRATED; /* [SH2] 6.5.1: 0 = unreliable */
     } else if (fabsf(n2 - 1.0f) > QUAT_NORM2_TOLERANCE) {
         why = LBR_UNAVAIL_OUT_OF_RANGE;

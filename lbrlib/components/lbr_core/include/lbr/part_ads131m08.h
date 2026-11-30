@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lbr/driver.h"
+
 /*
  * TI ADS131M08: 8-channel, simultaneously sampling, 24-bit delta-sigma ADC.
  * Pure part: command words, SPI frames, the output CRC, register values, and
@@ -180,6 +182,22 @@ bool lbr_ads131m08_cal_valid(const lbr_ads131m08_cal_t *cal);
  */
 float lbr_ads131m08_microstrain(const lbr_ads131m08_cal_t *cal, size_t ch, int32_t code);
 
+/* The same from a (mean) code that need not be whole. */
+float lbr_ads131m08_microstrain_f(const lbr_ads131m08_cal_t *cal, size_t ch, float code);
+
+/*
+ * Input common mode (datasheet SBAS950B 6.3): at PGA gains of 8 and above
+ * both inputs of a channel must stay within AGND - 1.3 V .. AVDD - 1.8 V,
+ * i.e. at most 1.5 V with AVDD = 3.3 V. A bridge excited at V_exc sits at
+ * V_exc / 2, so gain >= 8 needs excitation_mv / 2 <= 1500 mV. NULL if the
+ * calibration keeps the inputs in range, else the reason (a static string),
+ * for the log and the session params; the driver does not start then.
+ */
+#define LBR_ADS131M08_AVDD_MV         3300u
+#define LBR_ADS131M08_CM_HEADROOM_MV  1800u /* AVDD - 1.8 V: top of the range at gain >= 8 */
+#define LBR_ADS131M08_CM_LIMITED_GAIN 8u
+const char *lbr_ads131m08_common_mode_error(const lbr_ads131m08_cal_t *cal);
+
 /*
  * Parse the zero setting: eight comma-separated input-referred offsets in
  * microvolts ("12.5,-3,0,...": decimal, optional sign and fraction, spaces
@@ -191,7 +209,45 @@ int lbr_ads131m08_parse_zero_uv(const char *text, float out[LBR_ADS131M08_CHANNE
                                 size_t err_len);
 
 /* The driver's configuration text for the session config (sensor.<i>.params):
- * "ads131m08 gain=32 osr=16384 odr_sps=250 bridge=quarter excitation_mv=3300
- * gf_x1000=2000 zero_uv=<the setting>|none". Returns the length written
- * (truncated to cap - 1). Printable ASCII. */
+ * "ads131m08 gain=32 osr=16384 odr_sps=250 avg=window bridge=quarter
+ * excitation_mv=2500 gf_x1000=2000 zero_uv=<the setting>|none", followed by
+ * " config_error=<reason>" when lbr_ads131m08_common_mode_error() objects.
+ * Returns the length written (truncated to cap - 1). Printable ASCII. */
 size_t lbr_ads131m08_params(const lbr_ads131m08_cal_t *cal, char *buf, size_t cap);
+
+/* True if a STATUS word shows 24-bit words and no reset since the driver's
+ * configuration (8.6.2.2). */
+bool lbr_ads131m08_status_ok(uint16_t status);
+
+/*
+ * Averaging. The part converts at 250 SPS and keeps only a two-deep FIFO
+ * (8.5.1.9.1), so the driver collects every conversion in a fast task and
+ * each 100 Hz read reports the mean of the conversions since the previous
+ * read (2 or 3): a boxcar over the read period, whose nulls at 100, 200, ...
+ * Hz are the frequencies that would alias to 0 Hz, instead of a single
+ * conversion picked with up to 4 ms of jitter.
+ */
+typedef struct {
+    int64_t  sum[LBR_ADS131M08_CHANNELS];
+    uint16_t n[LBR_ADS131M08_CHANNELS];       /* conversions summed */
+    bool     clipped[LBR_ADS131M08_CHANNELS]; /* a clipped conversion in the window */
+    uint16_t frames;                          /* frames added (any outcome) */
+    uint16_t bad_crc;                         /* frames dropped for their CRC */
+    uint16_t bad_xfer;                        /* transfers that failed */
+    uint16_t bad_status;                      /* frames showing a reset or a wrong word length */
+    uint16_t last_bad_status;
+} lbr_ads131m08_acc_t;
+
+/* Add one frame read with a NULL command (its response is STATUS): each
+ * channel whose STATUS.DRDY bit is set contributes its code. */
+void lbr_ads131m08_acc_add(lbr_ads131m08_acc_t *a, const lbr_ads131m08_frame_t *f);
+
+/*
+ * Fill the channels from a window: the mean code of each channel as
+ * microstrain; OUT_OF_RANGE if any conversion in the window clipped;
+ * BUS_ERROR if none arrived but a frame failed its CRC or transfer; NO_DATA
+ * if none arrived at all. Returns <0 if a frame showed a reset (the caller
+ * restarts the part), else 0.
+ */
+int lbr_ads131m08_acc_fill(const lbr_ads131m08_acc_t *a, const lbr_ads131m08_cal_t *cal,
+                           lbr_channels *ch);

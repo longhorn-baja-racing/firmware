@@ -85,6 +85,37 @@ size_t lbr_ublox_nmea_config(uint8_t *out, size_t cap, uint32_t baud, uint16_t m
     return lbr_ubx_frame(out, cap, LBR_UBX_CLASS_CFG, LBR_UBX_CFG_VALSET, p, n);
 }
 
+size_t lbr_ublox_signal_config(uint8_t *out, size_t cap, uint8_t layers)
+{
+    static const struct {
+        uint32_t key;
+        uint8_t  on;
+    } k_signals[] = {
+        {LBR_UBX_KEY_SIGNAL_GPS_ENA, 1},     {LBR_UBX_KEY_SIGNAL_GPS_L1CA_ENA, 1},
+        {LBR_UBX_KEY_SIGNAL_SBAS_ENA, 1},    {LBR_UBX_KEY_SIGNAL_SBAS_L1CA_ENA, 1},
+        {LBR_UBX_KEY_SIGNAL_QZSS_ENA, 1},    {LBR_UBX_KEY_SIGNAL_QZSS_L1CA_ENA, 1},
+        {LBR_UBX_KEY_SIGNAL_GAL_ENA, 1},     {LBR_UBX_KEY_SIGNAL_GAL_E1_ENA, 1},
+        {LBR_UBX_KEY_SIGNAL_BDS_ENA, 0},     {LBR_UBX_KEY_SIGNAL_BDS_B1_ENA, 0},
+        {LBR_UBX_KEY_SIGNAL_BDS_B1C_ENA, 0}, {LBR_UBX_KEY_SIGNAL_GLO_ENA, 0},
+    };
+    /* In its own VALSET: a signal change restarts the GNSS subsystem
+     * ([M10] 4.9.21), which must not take the port settings with it. */
+    uint8_t p[LBR_UBX_CONFIG_MAX];
+    size_t  n = 4;
+    p[0]      = 0;
+    p[1]      = layers;
+    p[2]      = 0;
+    p[3]      = 0;
+    bool ok   = true;
+    for (size_t i = 0; ok && i < sizeof k_signals / sizeof k_signals[0]; i++) {
+        ok = lbr_ubx_add_key(p, sizeof p, &n, k_signals[i].key, k_signals[i].on);
+    }
+    if (!ok) {
+        return 0;
+    }
+    return lbr_ubx_frame(out, cap, LBR_UBX_CLASS_CFG, LBR_UBX_CFG_VALSET, p, n);
+}
+
 /* ------------------------------------------------------------------------ */
 /* ACK / NAK scanner                                                         */
 
@@ -162,7 +193,7 @@ void lbr_ubx_setup_init(lbr_ubx_setup_t *s, uint32_t target_baud, uint64_t now_u
 
 static lbr_ubx_action_t go_baud(lbr_ubx_setup_t *s, uint32_t baud)
 {
-    lbr_ubx_action_t a = {.set_baud = s->baud != baud ? baud : 0, .send = false};
+    lbr_ubx_action_t a = {.set_baud = s->baud != baud ? baud : 0, .send = LBR_UBX_FRAME_NONE};
     s->baud            = baud;
     return a;
 }
@@ -175,26 +206,63 @@ static void wait_for(lbr_ubx_setup_t *s, lbr_ubx_phase_t phase, uint64_t now_us,
 }
 
 lbr_ubx_action_t lbr_ubx_setup_step(lbr_ubx_setup_t *s, uint64_t now_us, uint32_t sentences,
-                                    bool tx_idle)
+                                    const lbr_ubx_ack_t *ack, bool tx_idle)
 {
     lbr_ubx_action_t none      = {0};
     bool             heard     = sentences != s->sentences;
     bool             timed_out = now_us - s->since_us >= LBR_UBX_LISTEN_US;
+    uint32_t         acks      = ack != NULL ? ack->acks : 0;
+    uint32_t         naks      = ack != NULL ? ack->naks : 0;
     switch (s->phase) {
         case LBR_UBX_SEND:
             if (!tx_idle) {
                 return none; /* the previous frame is still going out */
             }
-            if (s->step < s->n_bauds) {
+            if (s->step < 2u * s->n_bauds) {
                 if (s->step == 0) {
                     s->attempts++;
                 }
-                lbr_ubx_action_t a = go_baud(s, s->bauds[s->step++]);
-                a.send             = true;
+                lbr_ubx_action_t a = go_baud(s, s->bauds[s->step / 2u]);
+                a.send             = s->step % 2u == 0 ? LBR_UBX_FRAME_SIGNALS : LBR_UBX_FRAME_NMEA;
+                s->sent            = a.send;
+                s->step++;
+                s->base_acks = acks;
+                s->base_naks = naks;
+                wait_for(s, LBR_UBX_ACK_WAIT, now_us, sentences);
                 return a;
             }
             wait_for(s, LBR_UBX_LISTEN, now_us, sentences);
             return go_baud(s, s->target_baud);
+        case LBR_UBX_ACK_WAIT:
+            /* Frames go out one at a time, so the next answer to a VALSET
+             * is this frame's ([M10] 3.9). */
+            if (naks != s->base_naks) {
+                s->naks[s->sent]++;
+                if (s->sent == LBR_UBX_FRAME_SIGNALS) {
+                    s->signals_rejected = true;
+                }
+                wait_for(s, LBR_UBX_SEND, now_us, sentences);
+            } else if (acks != s->base_acks) {
+                s->acks[s->sent]++;
+                if (s->sent == LBR_UBX_FRAME_SIGNALS) {
+                    s->signals_rejected = false;
+                    wait_for(s, LBR_UBX_SETTLE, now_us, sentences); /* GNSS restarting */
+                    return none;
+                }
+                wait_for(s, LBR_UBX_SEND, now_us, sentences);
+            } else if (now_us - s->since_us >= LBR_UBX_ACK_US) {
+                s->unanswered[s->sent]++; /* not at this baud, or not a u-blox */
+                wait_for(s, LBR_UBX_SEND, now_us, sentences);
+            } else {
+                return none;
+            }
+            return lbr_ubx_setup_step(s, now_us, sentences, ack, tx_idle);
+        case LBR_UBX_SETTLE:
+            if (now_us - s->since_us < LBR_UBX_SIGNAL_SETTLE_US) {
+                return none;
+            }
+            wait_for(s, LBR_UBX_SEND, now_us, sentences);
+            return lbr_ubx_setup_step(s, now_us, sentences, ack, tx_idle);
         case LBR_UBX_LISTEN:
             if (heard) {
                 s->ublox = true;
@@ -226,5 +294,5 @@ lbr_ubx_action_t lbr_ubx_setup_step(lbr_ubx_setup_t *s, uint64_t now_us, uint32_
     /* Start over. */
     s->step = 0;
     wait_for(s, LBR_UBX_SEND, now_us, sentences);
-    return lbr_ubx_setup_step(s, now_us, sentences, tx_idle);
+    return lbr_ubx_setup_step(s, now_us, sentences, ack, tx_idle);
 }

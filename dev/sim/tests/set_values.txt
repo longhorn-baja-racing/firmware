@@ -1,0 +1,23 @@
+drive race
+set ENGINE_RPM -5
+set CVT_RPM nan
+set WHEEL_SPEED_FL -100
+set FUEL_FLOW inf
+set WHEEL_SPEED_FR 1e400
+set GAS_PEDAL 12x
+set ENGINE_RPM 3000
+set FUEL_FLOW 0
+set IMU_FL_ACCEL_X nan
+set IMU_FL_ACCEL_Y -inf
+set STRESS_2 1e40
+run 3000
+expect ENGINE_RPM valid == 1
+expect ENGINE_RPM value > 2900
+expect FUEL_FLOW valid == 1
+expect IMU_FL_ACCEL_X valid == 0
+expect IMU_FL_ACCEL_Y valid == 0
+expect STRESS_2 valid == 0
+expect CVT_RPM valid == 1
+expect WHEEL_SPEED_FL valid == 1
+expect log intact == 1
+quit

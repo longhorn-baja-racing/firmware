@@ -64,12 +64,22 @@ Output checks: `out:<key>` with `valid`, `value`, or `status`. Every command and
 An independent decoder (it shares no code with the firmware) driven by the exported catalog:
 
 ```sh
-python3 dev/tools/lbr_decode.py log FILE.lbrlog [--json]
+python3 dev/tools/lbr_decode.py log FILE.lbrlog [--json] [--force]
 python3 dev/tools/lbr_decode.py csv FILE.lbrlog [--out FILE.csv]
-python3 dev/tools/lbr_decode.py stream usb_stream.bin
-python3 dev/tools/lbr_decode.py serial /dev/ttyUSB0 [--cmd STAT|LIST|"DUMP name"] [--out file]
+python3 dev/tools/lbr_decode.py stream usb_stream.bin [--force]
+python3 dev/tools/lbr_decode.py serial /dev/ttyUSB0 [--cmd STAT|LIST|"DUMP name"|"LOGIC RESET fuel"] [--out file]
 python3 dev/tools/lbr_decode.py --selftest
 ```
+
+- A log or stream whose `SESSION` record names another catalog hash or protocol version than
+  `--catalog` is refused (exit 1), never decoded with the wrong names; `log`, `stream`, and
+  `serial` take `--force` to decode it anyway, with a warning (`csv` always refuses). A file
+  with no valid record is refused as "not an LBR log".
+- `log` and `stream` end with the real sample losses per stream (protocol.md, "Counting sample
+  gaps"), not the jumps of a node's first sync or of a Central reboot; the CSV export has them
+  as `integrity` rows.
+- `serial` tells lost packets, duplicates, and the Central restarting its count (a reboot)
+  apart, and checks the stream's `SESSION` record against the catalog.
 
 ## `lbr_replay`: re-run the car logic on a log
 
@@ -79,15 +89,16 @@ build-dev/tools/lbr_replay/lbr_replay RUN.lbrlog [OUT.lbrlog] [--check] [--drop-
 
 Feeds a Central log's frames and ticks through this build's car logic, writes `OUT` with the
 replayed outputs as `Replay/<key>`, and compares them with the recorded ones. See
-[logging](logging.md#replay).
+[logging](logging.md#replay). It refuses an `OUT` that is `RUN` itself (the same path, or a link
+to the same file), so a replay never overwrites its input.
 
 ## `dev/tools/lbr_deploy.py`: build and deploy
 
 ```sh
 python3 dev/tools/lbr_deploy.py list
 python3 dev/tools/lbr_deploy.py build <node>
-python3 dev/tools/lbr_deploy.py usb <node> --port /dev/ttyUSB0
-python3 dev/tools/lbr_deploy.py can --port /dev/ttyUSB0     # every CAN node, through the Central
+python3 dev/tools/lbr_deploy.py usb <node> --port /dev/ttyACM0
+python3 dev/tools/lbr_deploy.py can --port /dev/ttyACM0     # every CAN node, through the Central
 ```
 
 The release checklist is [`docs/deploying.md`](../../docs/deploying.md).

@@ -9,8 +9,9 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
-# Two OTA slots for WiFi updates, with rollback if a new image never
-# confirms itself healthy.
+# 16 MB flash (N16R8). Two 7 MB OTA slots for WiFi updates, with rollback if
+# a new image never confirms itself healthy, and a core dump partition.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

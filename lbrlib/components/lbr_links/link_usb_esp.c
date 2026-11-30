@@ -31,25 +31,35 @@
 /*
  * USB serial link: the chip's built-in USB-Serial-JTAG (the 2027 boards'
  * USB-C on the C5's own USB pins), or UART0 through a USB-UART bridge (the
- * central_s3 bench board), CONFIG_LBR_USB_LINK_*. Every byte the Central
- * writes is a COBS frame + 0x00, including log text, so a host reader never
- * has to separate binary from text. Telemetry never blocks: a frame that
- * does not fit in the TX buffer is dropped and counted, and a frame is
- * queued whole or not at all. Log dumps are bulk transfers and wait for
- * buffer space instead (giving up after BULK_WAIT_US if nobody reads).
+ * central_s3 bench board), CONFIG_LBR_USB_LINK_*. Every frame the Central
+ * writes is 0x00 + COBS frame + 0x00, including log text, so a host reader
+ * never has to separate binary from text. Telemetry waits at most a few ms
+ * (TX_TRY_TICKS): a frame that does not fit in the TX buffer by then is
+ * dropped and counted, and a frame is queued whole or not at all. Log dumps
+ * are bulk transfers and wait for buffer space instead (giving up after
+ * BULK_WAIT_US if nobody reads).
  *
- * Frames stay whole on both ports:
+ * Frames are queued whole on both ports:
  *   UART0: uart_get_tx_buffer_free_size() says whether the frame fits
  *     before it is written;
  *   USB-Serial-JTAG: the ESP-IDF v6.1 driver has no free-space query, but
  *     usb_serial_jtag_write_bytes() hands the frame to one xRingbufferSend()
  *     on a byte ring buffer, which stores every byte or none (it waits up to
- *     the timeout for room, then fails without writing). With a timeout of 0
- *     it returns the frame's length or 0, never part of it.
- * Console writes (printf, stdio) go through the same driver, so they queue
- * whole too and cannot land inside a frame. The console (ESP_CONSOLE_*) must
- * be the link's port: the Central's sdkconfig.defaults picks USB-Serial-JTAG,
- * the central_s3 overlay UART0.
+ *     the timeout for room, then fails without writing). It first takes the
+ *     driver's tx_mux, which every writer holds for its whole call (the
+ *     console's one-byte writes too), so a timeout of 0 would fail, and drop
+ *     a frame, whenever a console byte is going in at that instant: hence a
+ *     short bounded wait.
+ * Console writes (printf, stdio, the ROM and panic output) can still arrive
+ * between two frames: through the driver they go one byte at a time
+ * (usb_serial_jtag_vfs.c, usbjtag_tx_char_via_driver), so a line of text has
+ * no 0x00 after it and would otherwise run into the next frame and spoil it.
+ * The 0x00 sent before every frame ends any such text first: the host sees
+ * the text as one bad (or text) frame and the next frame intact. An empty
+ * frame between two delimiters is skipped by both readers (lbr_decode.py
+ * iter_frames / serial, the dashboard's StreamDecoder), never counted as an
+ * error. The console (ESP_CONSOLE_*) must be the link's port: the Central's
+ * sdkconfig.defaults picks USB-Serial-JTAG, the central_s3 overlay UART0.
  */
 
 #define RX_BUF        1024
@@ -61,6 +71,9 @@
 #define DUMP_REC_DATA 200
 #define LOG_LINE_MAX  200
 #define BULK_WAIT_US  2000000 /* a dump stalled this long: the host has gone */
+/* Telemetry's wait for the port (tx_mux, then buffer room), each: long
+ * enough for a console byte in progress, short enough for the stream task. */
+#define TX_TRY_TICKS (pdMS_TO_TICKS(2) > 0 ? pdMS_TO_TICKS(2) : 1)
 
 #if CONFIG_LBR_USB_LINK_USB_SERIAL_JTAG
 #define PORT_NAME "USB-Serial-JTAG"
@@ -77,10 +90,10 @@ static bool port_install(void)
     return usb_serial_jtag_driver_install(&cfg) == ESP_OK;
 }
 
-/* Queue all n bytes, or none; never waits (see above). */
+/* Queue all n bytes, or none, within TX_TRY_TICKS (see above). */
 static bool port_try_write(const uint8_t *p, size_t n)
 {
-    return usb_serial_jtag_write_bytes(p, n, 0) == (int)n;
+    return usb_serial_jtag_write_bytes(p, n, TX_TRY_TICKS) == (int)n;
 }
 
 static bool port_read_byte(uint8_t *c)
@@ -138,7 +151,7 @@ static void port_take_console(void)
 static lbr_link_hooks_t  s_hooks;
 static lbr_transport_t   s_link;
 static SemaphoreHandle_t s_tx_lock;
-static uint8_t           s_enc[LBR_COBS_MAX_ENCODED(LBR_PKT_MAX_SIZE) + 1];
+static uint8_t           s_enc[1 + LBR_COBS_MAX_ENCODED(LBR_PKT_MAX_SIZE) + 1];
 static uint8_t           s_pkt_copy[LBR_PKT_MAX_SIZE];
 static uint32_t          s_seq;
 static atomic_bool       s_ready;
@@ -159,7 +172,9 @@ static int usb_write(const uint8_t *pkt, size_t len, bool wait)
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
     memcpy(s_pkt_copy, pkt, len);
     lbr_pkt_restamp(s_pkt_copy, len, LBR_LINK_USB, s_seq);
-    size_t n   = lbr_cobs_encode(s_pkt_copy, len, s_enc, sizeof s_enc - 1);
+    /* 0x00 first: it ends any console text written since the last frame. */
+    s_enc[0]   = 0x00;
+    size_t n   = 1 + lbr_cobs_encode(s_pkt_copy, len, s_enc + 1, sizeof s_enc - 2);
     s_enc[n++] = 0x00;
 
     bool    ok      = port_try_write(s_enc, n);
@@ -331,6 +346,10 @@ static void handle_line(char *line)
         s_hooks.update(arg, reply, sizeof reply);
         atomic_store(&s_quiet_until, lbr_time_now_us() + UPD_QUIET_US);
         reply_text(reply);
+    } else if (strcmp(line, "LOGIC") == 0 && arg != NULL && s_hooks.logic != NULL) {
+        static char reply[96];
+        s_hooks.logic(arg, reply, sizeof reply);
+        reply_text(reply);
     } else if (strcmp(line, "DUMP") == 0 && arg != NULL) {
         char    *off  = strchr(arg, ' ');
         uint32_t from = 0;
@@ -340,7 +359,8 @@ static void handle_line(char *line)
         }
         do_dump(arg, from);
     } else {
-        reply_text("ERR unknown command (STAT, LIST, DUMP <name> [offset], UPD ...)");
+        reply_text("ERR unknown command (STAT, LIST, DUMP <name> [offset], UPD ..., LOGIC RESET "
+                   "<task>)");
     }
 }
 

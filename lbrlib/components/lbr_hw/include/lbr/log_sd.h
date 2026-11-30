@@ -44,6 +44,11 @@ bool         lbr_sd_is_mounted(void);
 /* Create the next session file and return a storage backend writing to it. */
 lbr_sd_err_t lbr_sd_open_session(lbr_log_storage_t *out, char name[LBR_SD_NAME_MAX]);
 
+/* Remove the session file lbr_sd_open_session just created, after the
+ * session could not start in it (the log keeper's discard_file): never an
+ * older session. */
+lbr_sd_err_t lbr_sd_discard_session(const char *name);
+
 /* Enumerate session files (name without directory, size in bytes). */
 typedef void (*lbr_sd_list_cb)(const char *name, uint32_t size, void *ctx);
 int lbr_sd_list(lbr_sd_list_cb cb, void *ctx);

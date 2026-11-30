@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "esp_attr.h"
+#include "esp_clk_tree.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_twai.h"
@@ -12,6 +13,8 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lbr/board.h"
+#include "lbr/can_timing.h"
 #include "lbr/nodes.h"
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
@@ -67,6 +70,7 @@ lbr_can_bus_config_t lbr_can_bus_default_config(void)
 {
     lbr_can_bus_config_t cfg = {
         .bitrate      = CONFIG_LBR_CAN_BITRATE,
+        .sp_permill   = CONFIG_LBR_CAN_SAMPLE_POINT_PERMILL,
         .tx_gpio      = CONFIG_LBR_CAN_TX_GPIO,
         .rx_gpio      = CONFIG_LBR_CAN_RX_GPIO,
         .rx_queue_len = CONFIG_LBR_CAN_RX_QUEUE_LEN,
@@ -224,6 +228,24 @@ lbr_can_err_t lbr_can_bus_start(const lbr_can_bus_config_t *cfg)
         ESP_LOGE(TAG, "CAN GPIOs not configured (CONFIG_LBR_CAN_TX_GPIO/RX_GPIO are TBD)");
         return LBR_CAN_ERR_PINS_UNSET;
     }
+    /* TX must not toggle at reset: a pin the ROM prints on would put
+     * garbage on the bus at every boot (warned, lbr/pins.h). */
+    if (!lbr_pin_ok("CAN TX", cfg->tx_gpio, LBR_PIN_OUTPUT | LBR_PIN_QUIET_AT_BOOT) ||
+        !lbr_pin_ok("CAN RX", cfg->rx_gpio, 0)) {
+        return LBR_CAN_ERR_PINS_UNSET; /* not usable on this chip (logged) */
+    }
+
+    /* The same bit timing on every board, whatever its TWAI core
+     * (lbr/can_timing.h): computed here, set before the node is enabled. */
+    uint32_t         src_hz = 0;
+    lbr_can_timing_t bt;
+    if (esp_clk_tree_src_get_freq_hz((soc_module_clk_t)TWAI_CLK_SRC_DEFAULT,
+                                     ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX, &src_hz) != ESP_OK ||
+        !lbr_can_timing(src_hz, cfg->bitrate, cfg->sp_permill, &bt)) {
+        ESP_LOGE(TAG, "no bit timing for %lu bit/s, sample point %u permill from a %lu Hz clock",
+                 (unsigned long)cfg->bitrate, (unsigned)cfg->sp_permill, (unsigned long)src_hz);
+        return LBR_CAN_ERR_DRIVER;
+    }
 
     s_slot_count = cfg->tx_queue_len + 1;
     if (s_slot_count > MAX_TX_SLOTS) {
@@ -253,13 +275,26 @@ lbr_can_err_t lbr_can_bus_start(const lbr_can_bus_config_t *cfg)
                 .quanta_clk_out    = GPIO_NUM_NC,
                 .bus_off_indicator = GPIO_NUM_NC,
             },
-        .bit_timing     = {.bitrate = cfg->bitrate},
+        .bit_timing     = {.bitrate = cfg->bitrate, .sp_permill = bt.sp_permill},
         .fail_retry_cnt = -1,
         .tx_queue_depth = cfg->tx_queue_len,
         .intr_priority  = 0,
     };
     if (twai_new_node_onchip(&node_cfg, &s_node) != ESP_OK) {
         ESP_LOGE(TAG, "twai_new_node_onchip failed");
+        return LBR_CAN_ERR_DRIVER;
+    }
+    /* Both cores add PROP and PH1 into TSEG1; split it as the driver does. */
+    const uint8_t                       ph1 = (uint8_t)(bt.tseg1 * 3u / 4u);
+    const twai_timing_advanced_config_t adv = {
+        .brp      = bt.brp,
+        .prop_seg = (uint8_t)(bt.tseg1 - ph1),
+        .tseg_1   = ph1,
+        .tseg_2   = bt.tseg2,
+        .sjw      = bt.sjw,
+    };
+    if (twai_node_reconfig_timing(s_node, &adv, NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "bit timing rejected by the driver");
         return LBR_CAN_ERR_DRIVER;
     }
 
@@ -288,8 +323,12 @@ lbr_can_err_t lbr_can_bus_start(const lbr_can_bus_config_t *cfg)
         return LBR_CAN_ERR_DRIVER;
     }
     atomic_store(&s_running, true);
-    ESP_LOGI(TAG, "TWAI up: %lu bit/s, tx=%d rx=%d", (unsigned long)cfg->bitrate, cfg->tx_gpio,
-             cfg->rx_gpio);
+    ESP_LOGI(TAG,
+             "TWAI up: %lu bit/s, tx=%d rx=%d; %lu Hz clock / prescaler %lu, %u tq per bit "
+             "(tseg1 %u, tseg2 %u, sjw %u), sample point %u.%u %%",
+             (unsigned long)cfg->bitrate, cfg->tx_gpio, cfg->rx_gpio, (unsigned long)src_hz,
+             (unsigned long)bt.brp, (unsigned)bt.tq_per_bit, (unsigned)bt.tseg1, (unsigned)bt.tseg2,
+             (unsigned)bt.sjw, (unsigned)(bt.sp_permill / 10u), (unsigned)(bt.sp_permill % 10u));
     return LBR_CAN_OK;
 }
 

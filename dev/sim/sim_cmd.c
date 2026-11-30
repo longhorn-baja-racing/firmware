@@ -53,6 +53,28 @@ static bool has_circuit(const sim_t *s, lbr_signal_id_t sig)
     return false;
 }
 
+/* Parse a `set` value. Digital parts take anything, NaN and infinity included
+ * (a part returning garbage; the firmware must catch it). A pulse or digital
+ * input only sees edges or levels, so it takes a finite value >= 0: a broken
+ * pickup is `open <SIGNAL>`, never a negative rate. */
+static int set_value(sim_t *s, const lbr_signal_info_t *info, const char *text, double *out)
+{
+    char  *end = NULL;
+    double v   = strtod(text, &end);
+    if (end == text || *end != '\0') {
+        return err(s, "set %s: '%s' is not a number", info->name, text);
+    }
+    int kind = world_input_kind(s, info->id);
+    if ((kind == LBR_IO_PULSE || kind == LBR_IO_DIN) && !(isfinite(v) && v >= 0.0)) {
+        return err(s,
+                   "set %s: a %s input cannot read %s (give a finite value >= 0; "
+                   "'open %s' is a broken sensor)",
+                   info->name, kind == LBR_IO_PULSE ? "pulse" : "digital", text, info->name);
+    }
+    *out = v;
+    return 0;
+}
+
 static int need_node(sim_t *s, const char *name)
 {
     int i = name != NULL ? sim_node_index(s, name) : -1;
@@ -168,6 +190,20 @@ static bool node_metric(sim_t *s, int i, const char *m, double *v)
 static bool log_metric(sim_t *s, const char *m, double *v)
 {
     char path[512];
+    if (strcmp(m, "empty_files") == 0) {
+        /* Session files of this run with nothing in them (not even SESSION). */
+        uint32_t empty = 0;
+        for (uint32_t no = 1; no <= s->nodes[GW].session_no; no++) {
+            char        name[32];
+            struct stat st;
+            snprintf(name, sizeof name, "%08u.lbrlog", (unsigned)no);
+            path_in_out(s, name, path, sizeof path);
+            empty +=
+                stat(path, &st) == 0 && st.st_size == 0 && strcmp(name, s->nodes[GW].log_name) != 0;
+        }
+        *v = empty;
+        return true;
+    }
     path_in_out(s, s->nodes[GW].log_name, path, sizeof path);
     if (s->gw.log.open) {
         /* What the Central's own pump task would have written by now. */
@@ -181,7 +217,7 @@ static bool log_metric(sim_t *s, const char *m, double *v)
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
         *v = 0;
-        return strcmp(m, "intact") == 0 || strcmp(m, "frames") == 0;
+        return strcmp(m, "intact") == 0 || strcmp(m, "frames") == 0 || strcmp(m, "lost") == 0;
     }
     fseek(f, 0, SEEK_END);
     long     len = ftell(f);
@@ -191,16 +227,56 @@ static bool log_metric(sim_t *s, const char *m, double *v)
     fclose(f);
     lbr_log_reader_t rd;
     lbr_log_record_t rec;
-    uint32_t         frames = 0;
+    uint32_t         frames = 0, lost = 0;
+    /* late_unsynced:<node>: samples of that node a log reader labels unsynced
+     * after it had already labelled one synced (a node that never rebooted
+     * should have none). */
+    int               late_node  = -1;
+    uint32_t          late       = 0;
+    bool              was_synced = false;
+    lbr_bus_decoder_t dec;
+    lbr_bus_decoder_init(&dec);
+    if (strncmp(m, "late_unsynced:", 14) == 0) {
+        late_node = sim_node_index(s, m + 14);
+        if (late_node < 0) {
+            free(buf);
+            return false;
+        }
+    }
     lbr_log_reader_init(&rd, buf, got);
     while (lbr_log_reader_next(&rd, &rec)) {
         frames += rec.type == LBR_REC_CAN_FRAME;
+        if (late_node >= 0 && rec.type == LBR_REC_CAN_FRAME) {
+            uint64_t        t_us;
+            uint8_t         fl;
+            lbr_can_frame_t cf;
+            lbr_sample_t    smp[LBR_FRAME_MAX_FIELDS];
+            if (lbr_can_frame_rec_decode(rec.payload, rec.len, &t_us, &fl, &cf) != 0) {
+                size_t ns = lbr_bus_decode(&dec, &cf, t_us, smp, LBR_FRAME_MAX_FIELDS);
+                for (size_t i = 0; i < ns; i++) {
+                    if (smp[i].source != s->nodes[late_node].id || smp[i].signal == LBR_SIG_EVENT ||
+                        smp[i].signal == LBR_SIG_FAULT) {
+                        continue;
+                    }
+                    late += was_synced && !smp[i].synced;
+                    was_synced = was_synced || smp[i].synced;
+                }
+            }
+        }
+        if (rec.type == LBR_REC_LOSS && rec.len >= 4) {
+            lost += (uint32_t)rec.payload[0] | (uint32_t)rec.payload[1] << 8 |
+                    (uint32_t)rec.payload[2] << 16 | (uint32_t)rec.payload[3] << 24;
+        }
     }
     free(buf);
     if (strcmp(m, "intact") == 0) {
         *v = rd.corrupt_regions == 0 && rd.records > 0 ? 1 : 0;
     } else if (strcmp(m, "frames") == 0) {
         *v = frames;
+    } else if (strcmp(m, "lost") == 0) {
+        *v = lost;
+    } else if (late_node >= 0) {
+        *v = late;
     } else {
         return false;
     }
@@ -459,6 +535,21 @@ int sim_command(sim_t *s, const char *line)
     if (strcmp(c, "expect") == 0) {
         return cmd_expect(s, tok, nt, line);
     }
+    if (strcmp(c, "logic") == 0) {
+        /* A car logic command, as USB "LOGIC ..." sends it: logic RESET fuel. */
+        if (nt < 3 || !s->nodes[GW].booted) {
+            return err(s, "usage: logic RESET <task> (with the Central on)");
+        }
+        char cmd[64], reply[96];
+        snprintf(cmd, sizeof cmd, "%s %s", tok[1], tok[2]);
+        lbr_gw_core_logic_command(s->gw.core, cmd, reply, sizeof reply);
+        if (strncmp(reply, "OK", 2) != 0) {
+            return err(s, "%s", reply);
+        }
+        sim_note(s, "central: %s", reply);
+        ok_reply(s, line);
+        return 0;
+    }
     if (strcmp(c, "trace") == 0) {
         if (nt < 2) {
             return err(s, "usage: trace <node|all|none>");
@@ -509,8 +600,12 @@ int sim_command(sim_t *s, const char *line)
             if (nt < 3) {
                 return err(s, "usage: set <SIGNAL> <value>");
             }
+            double v;
+            if (set_value(s, info, tok[2], &v) < 0) {
+                return -1;
+            }
             o->set   = true;
-            o->value = (float)atof(tok[2]);
+            o->value = v;
         }
     } else if (strcmp(c, "wifi") == 0) {
         /* wifi <node> up|down|loss <permille>: the cockpit's link. */

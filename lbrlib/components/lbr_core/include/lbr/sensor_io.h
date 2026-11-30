@@ -21,7 +21,8 @@
  *         | 'pulse' { key=value }     F32 signal
  *         | 'din'   { key=value }     BOOL signal, or U32 bitmask
  *
- *   adc    gpio=N (ADC1 pin, 32..39)  avg=1..64 (4)
+ *   adc    gpio=N (ADC1 pin: 1..6 on the ESP32-C5, 32..39 on the ESP32)
+ *          avg=1..64 (4)
  *          curve=lin (default): mv0= v0= mv1= v1=   two-point calibration
  *          curve=ntc: r25= beta= rpull= vsup=        NTC to ground, pull-up
  *                     to vsup (mV); result in degC
@@ -31,21 +32,31 @@
  *   pulse  gpio=N  scale=  (value per Hz: 60/ppr for rpm, circumference /
  *                  teeth for m/s)  stall_ms=1..60000 (2000)
  *          edge=rise|fall (rise)  pull=up|down|none (none)
+ *          filter_ns=0..800 (500): glitch filter, a level must hold this
+ *                  long to count (ignition noise); 0 = off. The fastest
+ *                  legitimate pulse on the car lasts about 100 us, so the
+ *                  default is 200x shorter than any real one. 800 ns is the
+ *                  ESP32-C5 flex filter's longest window (64 cycles of its
+ *                  80 MHz clock).
  *   din    gpio=N or gpio=A,B,C (bit i = i-th pin; U32 signals only)
  *          active=low|high (low)  pull=up|down|none (up)  debounce_ms=0..1000 (10)
  *
- * Example (driver_inputs pedals: throttle pot, two 0.5-4.5 V transducers
- * behind 2:3 dividers):
- *   "adc gpio=34 mv0=310 v0=0 mv1=2980 v1=100 lo=150 hi=3150;
- *    adc gpio=35 mv0=333 v0=0 mv1=3000 v1=13790 lo=150 hi=3150;-"
+ * Example (driver_input pedals on an ESP32-C5: two pots on 3.3 V, the
+ * steering AS5600's analog output set to 10..90 %, so an open wire reads
+ * outside lo..hi):
+ *   "adc gpio=1 mv0=310 v0=0 mv1=2980 v1=100 lo=150 hi=3150;
+ *    adc gpio=2 mv0=333 v0=0 mv1=3000 v1=100 lo=150 hi=3150;
+ *    adc gpio=3 mv0=330 v0=-180 mv1=2970 v1=180 lo=200 hi=3100"
  *
  * The spec is calibration: it is recorded verbatim in the session config.
  * Parsing, conversion, pulse rate, and debounce are pure and host-tested;
  * sensor_io_esp.c is the hardware side.
  */
 
-#define LBR_IO_MAX_DIN_PINS 8u
-#define LBR_IO_SPEC_MAX     512u
+#define LBR_IO_MAX_DIN_PINS        8u
+#define LBR_IO_SPEC_MAX            512u
+#define LBR_IO_PULSE_FILTER_NS     500u /* default glitch filter (pulse filter_ns=) */
+#define LBR_IO_PULSE_FILTER_NS_MAX 800u
 
 typedef enum {
     LBR_IO_NONE = 0,
@@ -78,6 +89,7 @@ typedef struct {
             uint32_t      stall_ms;
             bool          falling;
             lbr_io_pull_t pull;
+            uint16_t      filter_ns; /* 0 = no glitch filter */
         } pulse;
         struct {
             int8_t        gpio[LBR_IO_MAX_DIN_PINS];

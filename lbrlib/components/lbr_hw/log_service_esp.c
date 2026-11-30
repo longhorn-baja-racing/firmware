@@ -71,6 +71,12 @@ static bool k_open_file(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEP
     return lbr_sd_open_session(st, name) == LBR_SD_OK;
 }
 
+static void k_discard_file(void *ctx, const char name[LBR_LOG_KEEPER_NAME_MAX])
+{
+    (void)ctx;
+    (void)lbr_sd_discard_session(name);
+}
+
 static void k_event(void *ctx, uint16_t code, bool fault)
 {
     (void)ctx;
@@ -130,10 +136,11 @@ bool lbr_log_service_start(const lbr_log_service_config_t *cfg)
         return false;
     }
     static const lbr_log_keeper_hal_t hal = {
-        .mount     = k_mount,
-        .unmount   = k_unmount,
-        .open_file = k_open_file,
-        .on_event  = k_event,
+        .mount        = k_mount,
+        .unmount      = k_unmount,
+        .open_file    = k_open_file,
+        .on_event     = k_event,
+        .discard_file = k_discard_file,
     };
     lbr_log_session_t session = {
         .fw_version   = LBR_FW_VERSION,

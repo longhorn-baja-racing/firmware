@@ -32,6 +32,9 @@ static bool open_session(lbr_log_keeper_t *k, uint64_t now_us)
     k->session.start_time_us = now_us;
     if (lbr_log_open(k->log, &st, &k->session) != 0) {
         st.close(st.ctx);
+        if (k->hal.discard_file != NULL) {
+            k->hal.discard_file(k->hal.ctx, name); /* nothing durable in it */
+        }
         return false;
     }
     memcpy(k->name, name, sizeof k->name);

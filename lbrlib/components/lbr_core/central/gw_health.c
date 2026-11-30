@@ -61,7 +61,8 @@ static void build_health(lbr_gw_core_t *c, lbr_health_record_t *h, uint8_t *err_
      * refused, frames from nodes beyond the node table. The live links: LoRa
      * events evicted and nodes it cannot track, cockpit datagrams lost or
      * rejected. */
-    uint32_t state_dropped = c->logic.outputs_refused + c->nodes.table_full;
+    uint32_t state_dropped = c->logic.outputs_refused + c->logic.keep_refused +
+                             c->nodes.table_full + atomic_load(&c->keep_errors);
     uint32_t link_lost     = c->lora_policy.events_dropped + c->lora_policy.nodes_untracked +
                              c->cockpit.packet_gaps + c->cockpit.rejected;
     gw_unlock(c, LBR_GW_LOCK_STATE);
@@ -150,15 +151,22 @@ void lbr_gw_core_heartbeat(lbr_gw_core_t *c, lbr_health_record_t *out)
         lbr_gw_core_event(c, LBR_EVT_CAN_BUS_OFF, (uint16_t)c->last_bus_off, true);
     }
 
-    /* Bus load over the period, counted like the plans (worst-case stuffing),
-     * so it compares directly with the planned load and the 50 % ceiling.
-     * Without a running bus there is no load to report. */
-    uint32_t bits     = atomic_load(&c->bus_bits);
-    uint64_t capacity = (uint64_t)c->boot.can_bitrate * LBR_GW_HEALTH_PERIOD_MS / 1000u;
-    uint16_t load     = c->can_up && capacity > 0
-                            ? (uint16_t)((uint64_t)(bits - c->prev_bus_bits) * 1000u / capacity)
-                            : LBR_STATUS_LOAD_UNKNOWN;
-    c->prev_bus_bits  = bits;
+    /* Measured bus load since the last heartbeat: the exact bits of every
+     * frame the Central received or sent (stuffing from the real payloads),
+     * over the bits the bus could carry in that time. Error frames,
+     * retransmissions, and frames the Central's controller dropped are not
+     * in it. Without a running bus there is no load to report. */
+    uint32_t bits       = atomic_load(&c->bus_bits);
+    uint64_t period_now = c->hal.mono_us(c->hal.ctx);
+    uint64_t elapsed_us = c->bus_load_since_us != 0 && period_now > c->bus_load_since_us
+                              ? period_now - c->bus_load_since_us
+                              : (uint64_t)LBR_GW_HEALTH_PERIOD_MS * 1000u;
+    uint64_t capacity   = (uint64_t)c->boot.can_bitrate * elapsed_us / 1000000u;
+    uint64_t load_pm    = capacity > 0 ? (uint64_t)(bits - c->prev_bus_bits) * 1000u / capacity : 0;
+    uint16_t load       = c->can_up && capacity > 0 ? (uint16_t)(load_pm > 1000u ? 1000u : load_pm)
+                                                    : LBR_STATUS_LOAD_UNKNOWN;
+    c->prev_bus_bits    = bits;
+    c->bus_load_since_us = period_now;
 
     gw_lock(c, LBR_GW_LOCK_STATE);
     c->last_health       = h;
@@ -178,6 +186,14 @@ void lbr_gw_core_heartbeat(lbr_gw_core_t *c, lbr_health_record_t *out)
         gw_say(c, LBR_LOG_LVL_WARN, "node %s (0x%02x) expected but never heard",
                lbr_node_name(missing[i]), missing[i]);
         lbr_gw_core_event(c, LBR_EVT_NODE_MISSING, missing[i], true);
+    }
+    if (now >= c->session_due_us) {
+        c->session_due_us = now + LBR_GW_STREAM_SESSION_MS * 1000ull;
+        lbr_gw_core_stream_session(c);
+    }
+    if (now >= c->keep_due_us) {
+        c->keep_due_us = now + LBR_GW_KEEP_PERIOD_MS * 1000ull;
+        lbr_gw_core_keep_flush(c);
     }
     if (out != NULL) {
         *out = h;

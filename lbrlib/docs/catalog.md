@@ -101,7 +101,7 @@ Each signal:
 | `name` | UPPER_CASE; becomes `LBR_SIG_<NAME>` and what `lbr_get(c, NAME)` reads |
 | `id` | 16-bit signal id, unique; never renumber or reuse one |
 | `type` | `f32` (default), `i32`, `u32`, `bool`, `status` |
-| `unit` | `none m_per_s2 rad_per_s deg_c rpm m_per_s percent deg_e7 meter degree count microstrain unix_s bitmask ml_per_min` |
+| `unit` | `none m_per_s2 rad_per_s deg_c rpm m_per_s percent deg_e7 meter degree count microstrain unix_s bitmask ml_per_min ml km_per_h` |
 | `enc` | how it travels: `i16 u16 u8 i32 u32` |
 | `scale` | physical value = raw x scale (`f32` signals only; default 1) |
 | `desc` | one line, ASCII |
@@ -130,7 +130,13 @@ frame outside the data id range or out of order; fields that do not fit the fram
 before the counter); a rate that does not divide a second; an integer signal with a scale; a
 frame naming a slot its sender lacks, or a slot no frame fills; an explicit slot list that
 differs from its frames; nodes sharing an app with different slots; unknown units, types, or
-encodings; no `central`, or two; a link list naming an unknown signal; non-ASCII text.
+encodings; no `central`, or two; a link list naming an unknown signal; non-ASCII text; any key
+or table it does not know (a typo such as `countr = true` or `[retird]` is an error naming the
+file line and the nearest key, never silently ignored); and a plan whose worst-case CAN load is
+over the 50 % ceiling at the bit rate the firmware ships with (`CONFIG_LBR_CAN_BITRATE`'s default
+in `lbrlib/components/lbr_hw/Kconfig`), counted exactly as `test_plans` counts it (frames,
+heartbeats and health pages, the Central's time sync; the constants are read from `lbr/can.h` and
+`lbr/health.h`).
 
 `ctest` then checks what needs the whole system (`test_plans`): every frame has a producer,
 each node's plan matches the frames it sends, and the bus stays under its 50 % load ceiling.

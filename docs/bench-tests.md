@@ -27,9 +27,10 @@ Setup: the Central and at least two sensor nodes on one bus, 120 ohm at both phy
    (`can tx_dropped` stops growing once the bus is back). On a classic ESP32 node this is also
    the test of the bus-off transmit-slot recovery, which needs real hardware.
 5. With every node on the bus, `lbr_decode.py serial PORT --cmd STAT`: the Central's line ends
-   with `bus NN.N%`, the load it measured over the last second, counted like the plan (worst-case
-   bit stuffing, about 46 % for the full car; `ctest -R plans -V` prints the plan per node). It
-   must stay under 50 %. (With CAN down, for example pins unset on a bare board, there is
+   with `bus NN.N%`, the load it measured over the last second: the exact bits of every frame it
+   received or sent (real bit stuffing; error frames and retransmissions are not in it), about
+   26 % for the full car in the simulator, against a worst-case plan of about 30 % (`ctest -R
+   plans -V` prints the plan per node). It must stay under 50 %. (With CAN down, for example pins unset on a bare board, there is
    no `bus` figure.) `STAT` also lists any node expected but never heard as `MISSING`.
 
 Pass: every node's frames decode at the Central, lost/found and bus-off recover with no reboot,

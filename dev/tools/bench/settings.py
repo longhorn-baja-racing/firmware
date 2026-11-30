@@ -278,6 +278,11 @@ CHIPS = {
         "strapping": {0, 3, 45, 46},
         "spi_hosts": 3,
     },
+    # ESP32-C5-WROOM-1 (datasheet v1.5): the module brings out GPIO 0-14 and
+    # 23-28 only. GPIO 16-22 go to the in-package flash and GPIO 15 is the
+    # PSRAM chip select on the R8 modules (N8R8, N16R8). Strapping (section 3):
+    # 26/27/28 select the boot mode, 25 and 3 (MTDI) the SDIO edge, 7 the JTAG
+    # source (only with an eFuse set), and 2 is listed too.
     "esp32c5": {
         "gpios": set(range(29)),
         "input_only": set(),
@@ -285,7 +290,17 @@ CHIPS = {
         "psram": {15},
         "uart0": {11, 12},
         "usb": {13, 14},
-        "strapping": set(),
+        "usb_flashing": True,  # every C5 board is flashed through USB-Serial-JTAG
+        "strapping": {2, 3, 7, 25, 26, 27, 28},
+        "strap_notes": {
+            28: "the BOOT pin: low at reset = download mode, so the board does not start;"
+                " it keeps its pull-up, and whatever is on it must let it sit high at reset",
+            27: "a boot-mode pin with a pull-up: it must be high at reset",
+            26: "a boot-mode pin: it must not be pulled at reset",
+            25: "it selects the SDIO edge at reset: it must not be pulled then",
+            3: "MTDI, it selects the SDIO edge at reset: it must not be pulled then",
+            7: "it selects the JTAG source at reset (only with the eFuse set)",
+        },
         "spi_hosts": 2,
     },
 }
@@ -343,20 +358,30 @@ def check(entries, values, chip):
         if v not in info["gpios"]:
             add("error", name, "GPIO %d does not exist on the %s" % (v, chip))
         elif v in info["flash"]:
-            add("error", name, "GPIO %d belongs to the flash chip" % v)
+            add("error", name, "GPIO %d belongs to the flash chip%s" %
+                (v, " (not brought out on the module)" if chip == "esp32c5" else ""))
         elif v in info["psram"]:
             add("error" if chip != "esp32" else "warn", name,
-                "GPIO %d belongs to the PSRAM%s" % (v, " on WROVER modules" if chip == "esp32" else
-                                                     " (or octal flash) on modules that have it"))
+                "GPIO %d belongs to the PSRAM%s" % (v, {
+                    "esp32": " on WROVER modules",
+                    "esp32c5": " (its chip select on the R8 modules; not brought out)",
+                }.get(chip, " (or octal flash) on modules that have it")))
         elif v in info["uart0"] and not console_usb:
             add("error", name, "GPIO %d is UART0: the console and the Central's USB link" % v)
         elif v in info["uart0"]:
-            add("warn", name, "GPIO %d is UART0: the ROM prints its boot messages there" % v)
+            add("warn", name, "GPIO %d is UART0: the ROM prints its boot messages there%s" %
+                (v, " (U0TXD: it toggles at every boot)" if v == min(info["uart0"]) and
+                 chip == "esp32c5" else ""))
         elif v in info["usb"] and console_usb:
             add("error", name, "GPIO %d is the native USB port: the console and the Central's USB "
                 "link" % v)
+        elif v in info["usb"] and info.get("usb_flashing"):
+            add("error", name, "GPIO %d is the native USB port: the board is flashed and watched "
+                "through it" % v)
         elif v in info["usb"]:
             add("warn", name, "GPIO %d is the chip's native USB port" % v)
+        elif v in info.get("strap_notes", {}):
+            add("warn", name, "GPIO %d is a strapping pin, %s" % (v, info["strap_notes"][v]))
         elif v in info["strapping"]:
             add("warn", name, "GPIO %d is a strapping pin: it must not be pulled at boot" % v)
         if v in info["input_only"] and _OUTPUT.search(name):

@@ -119,7 +119,10 @@ point. The frame's counter is k mod 65536.
 
 - **Frames with a counter:** the receiver takes the k nearest its own receive time with those low
   16 bits (`lbr_can_grid_index`); the sample time is k x period, exact while delivery takes under
-  32768 periods (5.5 minutes at 100 Hz). Gaps in k are lost samples.
+  32768 periods (5.5 minutes at 100 Hz). Gaps in k are lost samples, within one timeline of
+  the sender's clock: a node's `BOOT`, `TIME_SYNCED` (first sync, new epoch), or `TIME_STEP`
+  event, and its first synced frames, start a new one, across which k jumps without a loss
+  ([`protocol.md`](protocol.md) "Counting sample gaps" says exactly when a reader restarts).
 - **Frames without a counter** (only frames whose fields fill all 8 bytes: the chassis orientation
   quaternion at 100 Hz, GPS position/status at 10 Hz): stamped at the last grid point at or before
   reception, which holds while the frame is delivered within one period (10 ms / 100 ms). Their
@@ -135,9 +138,13 @@ A frame alone does not say whether its sender's clock was on the shared base. Re
 - a node is synced while its latest heartbeat lacks `NOT_SYNCED`;
 - the Central is always synced (it is the time master);
 - nothing heard yet means not synced;
-- a node's `BOOT` event, or a `NODE_LOST` / `NODE_FOUND` event naming it (arg), clears its synced
-  state until its next heartbeat says so again, so frames from a rebooted node, stamped on its
-  fresh local clock, are not labelled synced by a heartbeat sent before the reboot.
+- a node's `BOOT` event clears its synced state until its next heartbeat says so again, so frames
+  from a rebooted node, stamped on its fresh local clock, are not labelled synced by a heartbeat
+  sent before the reboot (`BOOT` is a node's first frame after every start);
+- `NODE_LOST` / `NODE_FOUND` (the Central's view of a node going quiet and coming back) do not
+  change it: a node unplugged from the bus keeps its disciplined clock, so the backlog it sends
+  when plugged back in was sampled on the shared base and is labelled synced. (Until protocol 6's
+  2026-11-30 revision these events cleared it too, labelling such a backlog `synced = 0`.)
 
 Ids above 0x7FF (11 bits) are never LBR frames, whatever their low bits.
 
@@ -214,8 +221,9 @@ Central itself), dlc u8, data[8]` (zero padded). See `docs/protocol.md`.
 
 Worst-case standard frame size (11-bit id, 8 data bytes, maximum bit stuffing, interframe space)
 is **135 bits**. The load is fixed by the frame table: a node can only send its own frames at their
-rates, which `lbr_node_config_validate` enforces at boot. The host tests check the whole bus
-against a **system ceiling of 50 %** (DAQ-WIRING.md).
+rates, which `lbr_node_config_validate` enforces at boot. `lbrgen.py` refuses a catalog over
+the **system ceiling of 50 %** (DAQ-WIRING.md) at the configured bit rate, and the host tests
+check the whole bus against it again.
 
 The bus runs classic CAN at **1 Mbit/s** (`CONFIG_LBR_CAN_BITRATE`, protocol v6). The 2027 layout
 adds an IMU and wheel speed at 100 Hz on every hub, which would be about 60 % of 500 kbit/s,
@@ -230,7 +238,13 @@ over the ceiling. From `test_plans`:
 | `corner_fl` .. `corner_br` | 43.5 kbit/s each | 4.4 % each |
 | **total** | **298.5 kbit/s** | **29.9 %** |
 
-The simulator measures about 26 % with real bit stuffing. If the bus gets tight: lower rates in
+The simulator measures about 26 % with real bit stuffing. The Central measures the same way on the
+car: the `bus NN.N%` of its status (`STAT`, WiFi `/status`, BLE) is the exact on-wire bits of every
+frame it received or sent in the last heartbeat period (stuffing from the real id, data, and CRC,
+plus the frame's tail and intermission; `lbr_can_frame_bits`), over the bits the bus could carry
+in that time. It does not include error frames, retransmissions after an error or a lost
+arbitration, or frames the Central's own controller dropped (those are counted in its heartbeat:
+`can_bus_errors`, `can_rx_dropped`). The plan's figure above stays the worst case. If the bus gets tight: lower rates in
 the table, or CAN FD. Every node is an ESP32-C5 now, whose TWAI controllers support CAN FD
 (ESP-IDF `SOC_TWAI_FD_SUPPORTED`), and the MCP2562FD transceivers are FD-capable, but LBRLib
 sends classic frames only: FD would be a protocol change.

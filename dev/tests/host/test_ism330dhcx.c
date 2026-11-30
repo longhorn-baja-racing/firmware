@@ -13,34 +13,53 @@ static bool near(float a, float b, float tol)
 
 static void test_register_values(void)
 {
-    /* CTRL1_XL: ODR_XL[3:0] in bits 7..4 = 0101 (208 Hz), FS[1:0]_XL in bits
-     * 3..2 = 01 (+/-16 g), LPF2_XL_EN and bit 0 clear (Table 41..43). */
-    CHECK_EQ_U(LBR_ISM330DHCX_CTRL1_XL_VALUE, (0x5u << 4) | (0x1u << 2));
-    /* CTRL2_G: ODR_G = 0101 (208 Hz), FS[1:0]_G = 11 (+/-2000 dps), FS_125 and
+    /* CTRL1_XL: ODR_XL[3:0] in bits 7..4 = 0110 (416 Hz), FS[1:0]_XL in bits
+     * 3..2 = 01 (+/-16 g), LPF2_XL_EN (bit 1) set, bit 0 clear (Table 41..43). */
+    CHECK_EQ_U(LBR_ISM330DHCX_CTRL1_XL_VALUE, (0x6u << 4) | (0x1u << 2) | (1u << 1));
+    /* CTRL2_G: ODR_G = 0110 (416 Hz), FS[1:0]_G = 11 (+/-2000 dps), FS_125 and
      * FS_4000 clear (Table 44..46). */
-    CHECK_EQ_U(LBR_ISM330DHCX_CTRL2_G_VALUE, (0x5u << 4) | (0x3u << 2));
+    CHECK_EQ_U(LBR_ISM330DHCX_CTRL2_G_VALUE, (0x6u << 4) | (0x3u << 2));
     /* CTRL3_C: BDU (bit 6) and IF_INC (bit 2) only (Table 47). */
     CHECK_EQ_U(LBR_ISM330DHCX_CTRL3_C_VALUE, (1u << 6) | (1u << 2));
-    /* CTRL4_C: I2C_disable (bit 2) only (Table 49). */
-    CHECK_EQ_U(LBR_ISM330DHCX_CTRL4_C_VALUE, 1u << 2);
+    /* CTRL4_C: I2C_disable (bit 2) and LPF1_SEL_G (bit 1) (Table 49). */
+    CHECK_EQ_U(LBR_ISM330DHCX_CTRL4_C_VALUE, (1u << 2) | (1u << 1));
+    /* CTRL6_C: FTYPE[2:0] = 101 in bits 2..0, gyro LPF1 48 Hz at 416 Hz
+     * (Table 55, Table 58); XL_HM_MODE (bit 4) clear = high performance. */
+    CHECK_EQ_U(LBR_ISM330DHCX_CTRL6_C_VALUE, 0x5u);
+    /* CTRL8_XL: HPCF_XL[2:0] = 001 in bits 7..5 with HP_SLOPE_XL_EN (bit 2)
+     * clear: accel LPF2 at ODR/10 (Table 60/61). */
+    CHECK_EQ_U(LBR_ISM330DHCX_CTRL8_XL_VALUE, 0x1u << 5);
+    CHECK_EQ_U(LBR_ISM330DHCX_CTRL7_G_VALUE, 0);
     /* CTRL9_XL: the 0xE0 default plus DEVICE_CONF (bit 1); bit 0 clear (Table 62). */
     CHECK_EQ_U(LBR_ISM330DHCX_CTRL9_XL_VALUE, 0xE0u | (1u << 1));
+    /* The cut-offs stay below the 50 Hz Nyquist rate of the 100 Hz slot. */
+    CHECK(LBR_ISM330DHCX_ODR_HZ / 10.0 < 50.0);
 
-    /* Interface settings go in before the sensors are switched on. */
-    CHECK_EQ_U(lbr_ism330dhcx_config[0].reg, LBR_ISM330DHCX_CTRL9_XL);
-    CHECK_EQ_U(lbr_ism330dhcx_config[1].reg, LBR_ISM330DHCX_CTRL4_C);
-    CHECK_EQ_U(lbr_ism330dhcx_config[2].reg, LBR_ISM330DHCX_CTRL3_C);
-    CHECK_EQ_U(lbr_ism330dhcx_config[3].reg, LBR_ISM330DHCX_CTRL1_XL);
-    CHECK_EQ_U(lbr_ism330dhcx_config[3].value, LBR_ISM330DHCX_CTRL1_XL_VALUE);
-    CHECK_EQ_U(lbr_ism330dhcx_config[4].reg, LBR_ISM330DHCX_CTRL2_G);
-    CHECK_EQ_U(lbr_ism330dhcx_config[4].value, LBR_ISM330DHCX_CTRL2_G_VALUE);
+    /* Interface settings go in first, then the filters, then the sensors on. */
+    static const uint8_t order[LBR_ISM330DHCX_CONFIG_WRITES] = {
+        LBR_ISM330DHCX_CTRL9_XL, LBR_ISM330DHCX_CTRL4_C, LBR_ISM330DHCX_CTRL3_C,
+        LBR_ISM330DHCX_CTRL6_C,  LBR_ISM330DHCX_CTRL7_G, LBR_ISM330DHCX_CTRL8_XL,
+        LBR_ISM330DHCX_CTRL1_XL, LBR_ISM330DHCX_CTRL2_G,
+    };
+    for (size_t i = 0; i < LBR_ISM330DHCX_CONFIG_WRITES; i++) {
+        CHECK_EQ_U(lbr_ism330dhcx_config[i].reg, order[i]);
+    }
+    CHECK_EQ_U(lbr_ism330dhcx_config[6].value, LBR_ISM330DHCX_CTRL1_XL_VALUE);
+    CHECK_EQ_U(lbr_ism330dhcx_config[7].value, LBR_ISM330DHCX_CTRL2_G_VALUE);
 
-    const uint8_t good[4] = {0x54, 0x5C, 0x44, 0x04};
+    const uint8_t good[4] = {0x66, 0x6C, 0x44, 0x06};
     CHECK(lbr_ism330dhcx_config_ok(good));
     const uint8_t after_reset[4] = {0x00, 0x00, 0x04, 0x00}; /* Table 19 defaults */
     CHECK(!lbr_ism330dhcx_config_ok(after_reset));
-    const uint8_t no_bdu[4] = {0x54, 0x5C, 0x04, 0x04};
+    const uint8_t no_bdu[4] = {0x66, 0x6C, 0x04, 0x06};
     CHECK(!lbr_ism330dhcx_config_ok(no_bdu));
+    const uint8_t unfiltered[4] = {0x64, 0x6C, 0x44, 0x04}; /* LPF2_XL_EN, LPF1_SEL_G off */
+    CHECK(!lbr_ism330dhcx_config_ok(unfiltered));
+
+    const uint8_t filters[3] = {0x05, 0x00, 0x20};
+    CHECK(lbr_ism330dhcx_filters_ok(filters));
+    const uint8_t filters_reset[3] = {0x00, 0x00, 0x00};
+    CHECK(!lbr_ism330dhcx_filters_ok(filters_reset));
 }
 
 static void test_conversions(void)

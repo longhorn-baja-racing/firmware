@@ -2,6 +2,7 @@ menu "LBR central: chassis IMU (BNO085)"
 
     config LBR_CENTRAL_IMU_SDA_GPIO
         int "BNO085 I2C SDA GPIO"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -13,6 +14,7 @@ menu "LBR central: chassis IMU (BNO085)"
 
     config LBR_CENTRAL_IMU_SCL_GPIO
         int "BNO085 I2C SCL GPIO"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -21,18 +23,21 @@ menu "LBR central: chassis IMU (BNO085)"
             configured.
 
     config LBR_CENTRAL_IMU_INT_GPIO
-        int "BNO085 H_INTN GPIO (-1 = poll)"
+        int "BNO085 H_INTN GPIO (required)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
             The hub's active-low "data ready" output (H_INTN, pin 14).
-            Optional but strongly recommended: with it each read takes only
-            what the hub has queued; without it a poll of an idle hub waits
-            in clock stretching for its next report, so each read takes at
-            most two transfers.
+            Required: each read takes only what the hub has queued, so it
+            never waits in the clock stretching of an idle hub (up to a
+            report period) inside the Central's 100 Hz sampling task. While
+            this is -1 the chassis IMU does not start (SENSOR_FAULT, with
+            the reason in the log).
 
     config LBR_CENTRAL_IMU_RST_GPIO
         int "BNO085 NRST GPIO (-1 = reset over I2C)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -50,16 +55,22 @@ menu "LBR central: chassis IMU (BNO085)"
 
     choice LBR_CENTRAL_IMU_ORIENTATION
         prompt "Orientation report"
-        default LBR_CENTRAL_IMU_ROTATION_VECTOR
+        default LBR_CENTRAL_IMU_GAME_ROTATION_VECTOR
         help
-            The SH-2 report behind CHASSIS_QUAT_W..Z (100 Hz).
+            The SH-2 report behind CHASSIS_QUAT_W..Z (100 Hz). The game
+            rotation vector is the default: the Central sits on a steel
+            frame next to the engine, where the magnetometer is rarely
+            trusted.
 
         config LBR_CENTRAL_IMU_ROTATION_VECTOR
             bool "Rotation vector (accelerometer, gyroscope, magnetometer)"
             help
                 Heading referenced to magnetic north: which way the car is
                 facing. Needs a calibrated magnetometer; steel and motor
-                currents near the Central disturb it.
+                currents near the Central disturb it. Its accuracy status
+                is the heading's: a low one shows in the heartbeat's
+                calibration flag but does not blank the quaternion (pitch
+                and roll stay good).
 
         config LBR_CENTRAL_IMU_GAME_ROTATION_VECTOR
             bool "Game rotation vector (no magnetometer)"

@@ -14,6 +14,7 @@ t_s,kind,node,name,value,unit,status,synced,seq
 1.000000,sample,central,IMU_CH_ACCEL_Z,-9.80665,m/s^2,ok,1,0
 1.000100,sample,central,GPS_LATITUDE,302849870,deg*1e-7,ok,1,1
 1.000200,sample,central,GPS_SATELLITES,11,count,ok,1,2
+1.500000,logic,central,restored,fuel,,,,
 50.331148,heartbeat,driver_input,state,1,,,,
 50.331148,heartbeat,driver_input,err_flags,0,bitmask,ok,,
 50.331248,heartbeat,corner_fl,state,1,,,,
@@ -62,8 +63,8 @@ t_s,kind,node,name,value,unit,status,synced,seq
 3.000000,sample,powertrain,TEMP_CVT,,degC,NOT_FITTED,1,7
 4.000000,fault,central,NODE_LOST,5,,ok,1,0
 20015998.343868,sample,stress,STRESS_3,412.5,ue,ok,0,123456
-9.000000,end,central,records_written,18,,,,
-9.000000,integrity,central,records,18,,,,
+9.000000,end,central,records_written,19,,,,
+9.000000,integrity,central,records,19,,,,
 9.000000,integrity,central,corrupt_regions,0,,,,
 9.000000,integrity,central,skipped_bytes,0,,,,
 9.000000,integrity,central,truncated_tail,9,,,,
@@ -71,3 +72,6 @@ t_s,kind,node,name,value,unit,status,synced,seq
 9.000000,integrity,central,time_follow_up_frames,0,,,,
 9.000000,integrity,central,update_data_frames,0,,,,
 9.000000,integrity,central,catalog_checked,1,,,,
+9.000000,integrity,central,sample_gaps,0,,,,
+9.000000,integrity,central,samples_missing,0,,,,
+9.000000,integrity,central,samples_out_of_order,0,,,,

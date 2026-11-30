@@ -18,7 +18,7 @@ missing. `age_ms` is how long ago the newest measurement behind it arrived.
 | `LBR_OK` | valid |
 | `LBR_UNSPECIFIED` | unavailable for an unstated reason |
 | `LBR_NOT_FITTED` | no part on that channel |
-| `LBR_NO_DATA` | the part is alive but has nothing fresh, or nothing was received yet |
+| `LBR_NO_DATA` | the part is alive but has nothing fresh, or nothing was received yet; from car logic: nothing to compute right now (a CVT ratio with the engine stopped or the CVT not turning) |
 | `LBR_SENSOR_FAULT` | the part failed, will not start, or reads open/shorted |
 | `LBR_OUT_OF_RANGE` | outside its valid range, or too big for its CAN field |
 | `LBR_NOT_CALIBRATED` | raw reading, no calibration |
@@ -63,6 +63,8 @@ oldest input's.
 | `lbr_above(&state, x, on, off)` | alarm: on above `on`, off below `off` (hysteresis, `off < on`) |
 | `lbr_below(&state, x, on, off)` | alarm: on below `on`, off above `off` (`off > on`) |
 | `lbr_lowpass(&filter, x, alpha)` | first-order filter; `static lbr_filter filter;`. An unavailable input passes through and restarts it |
+| `lbr_max_valid(xs, n, &missing)` | the largest input that is available; unavailable only when none is. `missing` gets `LBR_OK` when all were, else the first missing one's status (the result is then a lower bound) |
+| `lbr_above_any(&state, xs, n, on, off)` | `lbr_above` over a group: on (OK) as soon as an available input says so, off (OK) only when all are available and none does, otherwise unknown with the first missing input's status |
 
 An alarm whose input is unavailable is *unknown* (it carries the input's status), never "off",
 and it keeps its state for when the input returns. `lbr_and` lets a known fact settle the

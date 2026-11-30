@@ -52,6 +52,30 @@ each field `signal u16, offset u8, encoding index u8, scale f32 bits`, and `name
 in heartbeats (page 2) and every session record, so a node or decoder built against a different
 catalog or frame table is detected.
 
+**Units** are numbered; the number travels in the catalog and in `KEY` records, the text is
+what a reader shows. The list is append-only (adding a unit keeps the protocol version): a reader
+that meets a number it does not know shows the number, never guesses.
+
+| Code | Name (catalog.toml) | Text |
+| ---: | --- | --- |
+| 0 | `none` | (empty) |
+| 1 | `m_per_s2` | `m/s^2` |
+| 2 | `rad_per_s` | `rad/s` |
+| 3 | `deg_c` | `degC` |
+| 4 | `rpm` | `rpm` |
+| 5 | `m_per_s` | `m/s` |
+| 6 | `percent` | `%` |
+| 7 | `deg_e7` | `deg*1e-7` |
+| 8 | `meter` | `m` |
+| 9 | `degree` | `deg` |
+| 10 | `count` | `count` |
+| 11 | `microstrain` | `ue` |
+| 12 | `unix_s` | `unix_s` |
+| 13 | `bitmask` | `bitmask` |
+| 14 | `ml_per_min` | `mL/min` |
+| 15 | `ml` | `mL` (added 2026-11-30, protocol 6) |
+| 16 | `km_per_h` | `km/h` (added 2026-11-30, protocol 6) |
+
 Values are **sensor-frame**: per-node mounting transforms (each corner IMU, the chassis IMU) are
 session metadata applied by the dashboard. Signals whose physical location varies (`STRESS_n`)
 get their meaning from the session config.
@@ -107,6 +131,37 @@ resets or saturates within a session; receivers compare with modular arithmetic
 | Transport packet / WiFi datagram | 32 | every packet a link accepted (per link and sender) |
 | Health counters | 32 | events since boot |
 
+### Counting sample gaps
+
+A sample's grid index (`SAMPLE` seq, and the k decoded from a CAN data frame's counter) counts
+the samples of its stream on one **timeline** of the node's clock. A node changes timeline when
+it boots, at its first sync (its clock steps from its own local time onto the shared base), when
+the Central reboots (a new epoch: every node re-anchors and its k starts again from the new,
+smaller time), and when its clock is stepped. Across such a change k jumps (forwards or
+backwards) without any sample being lost, so a reader that counts every jump as a loss reports
+false losses. A reader counts real losses per stream (source node, signal) like this
+(`lbr_decode.py`, `GapTracker`):
+
+1. Only samples with `synced = 1` and `seq_inferred = 0` count. An unsynced sample's k is on
+   the node's own clock; a frame without a counter has an inferred k. Such a sample is not
+   counted and ends its stream's baseline: the next counted sample starts a new one.
+2. Start a new baseline (count no gap across it) for:
+   - **every stream**, at a `SESSION` record of another boot than the last one (a new log file;
+     on a live stream, a Central restart: `boot_count` or `start_time_us` changed);
+   - **every stream of node N**, at N's own `BOOT`, `TIME_SYNCED`, or `TIME_STEP` event (CAN
+     event frames from N): N restarted, synced for the first time or to a new epoch, or stepped;
+   - **one stream**, when its samples go from `synced = 0` to `synced = 1` (rule 1).
+   `NODE_LOST` / `NODE_FOUND` from the Central do not start a new baseline: a node unplugged
+   from the bus keeps its timeline, and the samples it could not send are real losses.
+3. Then, with `d = k - k_prev` (modular, `lbr_seq_delta`): `d = 1` is the next sample; `d > 1`
+   is a gap of `d - 1` lost samples; `d = 0` (a repeat) or `d < 0` (a step back) is out of order
+   (not expected on CAN, whose frames from one node arrive in order): counted, and the newest
+   sample stays the baseline.
+
+A frame carries several signals, so one lost frame is one lost sample in each of its streams.
+The losses the decoder counts this way are what the sender also counts in its heartbeat
+(`can_tx_dropped`, queue overflows), seen from the receiving side.
+
 ## Heartbeat (health) record
 
 Twelve 8-byte pages; layout in `lbrlib/components/lbr_base/include/lbr/health.h`. On CAN each page is one
@@ -144,6 +199,7 @@ crc32  := CRC-32/IEEE over type, flags, len, payload
 | 0x20 | `KEY` | car logic output name; see "Car logic outputs" |
 | 0x21 | `VALUE` | one car logic output value; see "Car logic outputs" |
 | 0x22 | `TICK` | when the Central's logic and heartbeat ran; see "Replay" |
+| 0x23 | `KEEP` | car logic state restored at boot, or a task reset by command; see "Replay" |
 
 `SESSION` payload: `format_version u16, protocol_version u16, fw_version u32, catalog_hash u32,
 config_crc u32, node_id u8, reset_reason u8, reserved u16, boot_count u32, start_time_us u64`,
@@ -208,6 +264,17 @@ the logic or the node check runs:
 | `can_up u8` | `START`: CAN came up |
 | `node_timeout_ms u16` | `START`: silence after which a node is lost |
 
+Car logic state that survives a restart of the Central (the fuel used since the refuel, kept in
+its flash) and the `LOGIC RESET <task>` command are logged as `KEEP` records, so a replay
+restores and resets exactly as the Central did:
+
+| Field | |
+| --- | --- |
+| `t_us u64` | shared time |
+| `kind u8` | 0 `RESTORED` (the task's saved state, read back at this boot, before the first logic tick), 1 `RESET` (the task was reset by command; it applies before the next logic tick) |
+| `name_len u8`, `task[name_len]` | the task's name (ASCII, at most 15 bytes) |
+| `data[len - 10 - name_len]` | `RESTORED`: the state bytes (at most 32; opaque, the task's own struct) |
+
 Replayed outputs are written as `Replay/<key>` with `key_id | 0x8000`.
 
 ## CSV export (lbr-csv version 1)
@@ -249,7 +316,8 @@ Columns, in this order, with a header row:
 | `text`, `end` | TEXT records; the END record's `records_written` |
 | `output` | a car logic output (`VALUE` record): `node` = the logger, `name` = key (`CVT/Ratio`), `value` = number (`bool`: 0/1), `status` = `ok` or why it is missing (`NODE_LOST`, `STALE`, ...), `synced` = 1 |
 | `unknown_record` | a record type this decoder does not know, or a known one whose content does not decode (`status` = `malformed`): `name` = type, `value` = payload (hex) |
-| `integrity` | last rows: `records`, `corrupt_regions`, `skipped_bytes`, `truncated_tail`, `time_sync_frames`, `time_follow_up_frames`, `update_data_frames` (counted, not listed), `catalog_checked`; and `tick_records` (counted, not listed) when the log has `TICK` records |
+| `logic` | a car logic `KEEP` record: `node` = the logger, `name` = `restored` (state a task restored at boot) or `reset` (a `LOGIC RESET` command), `value` = the task (`fuel`) |
+| `integrity` | last rows: `records`, `corrupt_regions`, `skipped_bytes`, `truncated_tail`, `time_sync_frames`, `time_follow_up_frames`, `update_data_frames` (counted, not listed), `catalog_checked`, `sample_gaps`, `samples_missing`, `samples_out_of_order` (real per-stream sample losses, "Counting sample gaps"); and `tick_records` (counted, not listed) when the log has `TICK` records |
 
 Rules:
 
@@ -260,7 +328,13 @@ Rules:
 - Rows with `synced` = 0 are on a node's free-running clock; do not plot them against the
   shared axis.
 - The export refuses a log whose catalog hash differs from the catalog it decodes with (pass
-  the right one with `--catalog`), so names are never put on the wrong signals.
+  the right one with `--catalog`), so names are never put on the wrong signals, and a file with
+  no valid log record (not a log). `lbr_decode.py log` refuses the same (`--force` decodes a
+  log of another catalog anyway, with a warning).
+- Version 1 grows only by adding: a reader must skip rows of a `kind` it does not know and
+  `integrity` rows of a `name` it does not know. Added since the first version (2026-11-30):
+  the `logic` kind and the `sample_gaps`, `samples_missing`, `samples_out_of_order` integrity
+  rows.
 - `dev/tests/fixtures/session.csv` is the export of `session.lbr` and pins this format; the
   dashboard app's CSV import must read it.
 
@@ -286,7 +360,15 @@ data`), `FILE_END` (0x12: `bytes u32, crc32 u32, name`).
 - **USB and WiFi** are byte streams: each packet is COBS-encoded and followed by `0x00`. A
   receiver splits at `0x00`, so it resynchronizes after any corruption (boot-ROM text and panic
   output on the serial port are simply rejected frames). They carry the raw `CAN_FRAME` records,
-  i.e. the same data as the authoritative log, batched every `stream_batch_ms`.
+  i.e. the same data as the authoritative log, batched every `stream_batch_ms`, the car logic
+  `KEY` / `VALUE` records, and a **`SESSION` record**: when the stream starts, when a WiFi
+  client connects, and every 5 s. It is the log's `SESSION` record without the config text (a
+  packet record holds at most 255 bytes, so its length is 32): `protocol_version` and
+  `catalog_hash` let a live reader refuse a stream it would mislabel, exactly as for a log;
+  `config_crc` is still the CRC of the full config text (compare it with the log's);
+  `start_time_us` is when the Central started listening to the bus. A reader that sees a
+  `SESSION` with another `boot_count` or `start_time_us` knows the Central restarted (its
+  packet seq and every node's timeline start again). Firmware before 2026-11-30 sends none.
 - **LoRa** sends one packet per radio packet (max 255 bytes, no COBS): faults/events first, then
   compact health, then the latest value of each in-race subset signal (see
   `lbrlib/components/lbr_core/include/lbr/lora_policy.h`). Downsampling happens here only; the SD log
@@ -298,7 +380,10 @@ data`), `FILE_END` (0x12: `bytes u32, crc32 u32, name`).
   as non-packet frames (`lbr_decode.py serial` prints them).
 
 A gap in the per-link `seq` at the receiver means packets lost in transit; packets the Central
-could not enqueue are counted in its heartbeat (`transport_error_count`). Over WiFi (UDP) packets
+could not enqueue are counted in its heartbeat (`transport_error_count`). A repeated seq is a
+duplicate (drop it), and a step back or a jump of more than 65536 is the sender starting its
+count again (the Central rebooted, or the link was reset), not a loss (`lbr_decode.py serial`
+reports the three apart). Over WiFi (UDP) packets
 can also arrive reordered, so the cockpit link's receivers keep a 32-packet window
 (`lbr_seq_window_t`): a packet counts as lost only when it leaves the window unseen, a late one
 fills its hole, a repeat is dropped, and a packet older than the window means the sender
@@ -323,7 +408,16 @@ The cockpit keeps no shared clock: it only shows ages. After a receive timeout, 
 older than its window (the sender restarted its count), a receiver restarts its window and counts
 the packets the old one still held unseen as lost.
 
-USB host commands, one per line: `STAT`, `LIST`, `DUMP <name> [offset]`.
+USB host commands, one per line: `STAT`, `LIST`, `DUMP <name> [offset]`, `UPD ...` (firmware
+update relay, [`can-ids.md`](can-ids.md)), and `LOGIC RESET <task>`. The WiFi link answers the
+same questions over HTTP (`GET /status`, `GET /logs`, `POST /logic` with the body
+`RESET <task>`).
+
+`LOGIC RESET fuel` zeroes the fuel used at a refuel: `Fuel/UsedMl` restarts at 0 and
+`Fuel/UsedComplete` at 1. The total otherwise survives a reboot or power cycle of the Central
+(saved to its flash every 5 s), and after such a restart `Fuel/UsedComplete` is 0, because the
+fuel burned while the Central was down was not counted. The reply is one TEXT line, `OK fuel
+reset` or `ERR ...`.
 
 ## Time base
 
@@ -333,6 +427,8 @@ in the TX-done ISR). Each node timestamps `TIME_SYNC` in its RX ISR and feeds th
 that tracks offset and rate:
 
 - corrections under 2 ms are slewed; larger ones are stepped and counted (`time_step_count`);
+- the rate correction reaches +/-1000 ppm: each crystal is within +/-500 ppm, so a node and the
+  Central can differ by up to 1000 ppm;
 - shared time never runs backwards within an epoch (a backwards correction holds the clock);
 - a Central reboot changes the 16-bit epoch, and nodes re-anchor to the new timeline;
 - acquisition on every node treats a step or new epoch as a new timeline, not as missed samples.
@@ -363,6 +459,11 @@ that tracks offset and rate:
   Catalog revision (2026-11-30, still protocol 6): the wheel hubs' shock position signals
   (`SHOCK_POS_*`, 0x0331..0x0337 odd) are retired; frames 0x310..0x313 keep wheel speed in bytes
   0..1 and the counter in bytes 6..7, so only the catalog hash changes (2463738625 -> 468355421).
+  Additions the same day, all backward compatible (still protocol 6, log format 1, CSV 1): units
+  15 `mL` and 16 `km/h` (`Fuel/UsedMl`, `Vehicle/SpeedKph`); the `KEEP` log record (0x23); a
+  `SESSION` record on the USB/WiFi stream; the CSV `logic` rows and the sample gap integrity
+  rows; decoders no longer clear a node's synced state at `NODE_LOST` / `NODE_FOUND`
+  ([`can-ids.md`](can-ids.md) "Synced or not"); the rules for counting sample gaps.
 - **5** (2026-11): a sample counter in every frame with two free bytes; stress in three frames.
 
 ## Golden fixtures

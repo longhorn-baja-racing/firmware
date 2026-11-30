@@ -22,12 +22,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 SCENARIOS = os.path.join(HERE, "..", "scenarios")
 TICK_S = 0.05  # wall-clock pacing period
+RESTART_S = 2  # a simulator that exited is started again after this long
 MAX_TRACE_PER_BATCH = 80
 
 
@@ -67,60 +69,103 @@ class Sim:
         self.t = 0.0
         self.last_snap = None
         self.proc = None
+        self.dead = False
+        self.last_start = 0.0
         self.start()
 
     # -- process -----------------------------------------------------------
     def start(self):
-        if self.proc is not None:
-            try:
-                self.proc.stdin.write("quit\n")
-                self.proc.stdin.flush()
-                self.proc.wait(timeout=2)
-            except Exception:
-                self.proc.kill()
-        os.makedirs(self.out_dir, exist_ok=True)
-        self.proc = subprocess.Popen(
-            [self.exe, "--interactive", "--seed", str(self.seed), "--out", self.out_dir],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        """(Re)start lbr_sim from t=0. Runs on the clock thread (or before it starts)."""
+        self.stop()
         self.t = 0.0
         self.script, self.script_name = [], ""
+        self.last_start = time.monotonic()
+        try:
+            os.makedirs(self.out_dir, exist_ok=True)
+            self.proc = subprocess.Popen(
+                [self.exe, "--interactive", "--seed", str(self.seed), "--out", self.out_dir],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        except OSError as e:
+            self.proc = None
+            self.dead = True
+            self.broadcast([{"ev": "error", "msg": "cannot start %s: %s (retrying every %d s)"
+                             % (self.exe, e, RESTART_S)}])
+            return
+        self.dead = False
         shown = (os.path.relpath(self.out_dir, REPO)
                  if self.out_dir.startswith(REPO + os.sep) else self.out_dir)
         self.broadcast([{"ev": "ui", "msg": "simulator started (seed %d, logs in %s)"
                          % (self.seed, shown)}])
         self.exchange(None)  # initial snapshot
 
+    def stop(self):
+        if self.proc is None:
+            return
+        try:
+            self.proc.stdin.write("quit\n")
+            self.proc.stdin.flush()
+            self.proc.wait(timeout=2)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            self.proc.kill()
+            self.proc.wait()
+        for pipe in (self.proc.stdin, self.proc.stdout):
+            try:
+                pipe.close()
+            except OSError:  # unsent input to a process that is gone
+                pass
+        self.proc = None
+
+    def exited(self):
+        """lbr_sim is gone (crashed, killed, or quit): say so; the clock thread
+        starts a new one."""
+        code = self.proc.poll() if self.proc is not None else None
+        if code is None and self.proc is not None:
+            self.proc.kill()
+            code = self.proc.wait()
+        self.dead = True
+        self.broadcast([{"ev": "error", "msg": "simulator exited (status %s) at t=%.3f s; "
+                                               "restarting it in %d s" % (code, self.t, RESTART_S)},
+                        self.state()])
+
     def exchange(self, line):
         """Send one command (or nothing) and collect the reply up to 'done'."""
-        if line is not None:
-            self.proc.stdin.write(line + "\n")
-            self.proc.stdin.flush()
+        if self.dead or self.proc is None:
+            if line is not None:
+                self.broadcast([{"ev": "error", "msg": "simulator not running: %s not sent"
+                                 % line}])
+            return
         batch, traces = [], 0
-        while True:
-            raw = self.proc.stdout.readline()
-            if not raw:
-                self.broadcast([{"ev": "error", "msg": "simulator exited"}])
-                time.sleep(1)
-                return
-            try:
-                msg = json.loads(raw)
-            except ValueError:
-                continue
-            ev = msg.get("ev")
-            if ev == "done":
-                break
-            if ev == "snap":
-                self.t = msg["t"]
-                self.last_snap = msg
-            if ev == "cmd":
-                traces += 1
-                if traces > MAX_TRACE_PER_BATCH:
+        try:
+            if line is not None:
+                self.proc.stdin.write(line + "\n")
+                self.proc.stdin.flush()
+            while True:
+                raw = self.proc.stdout.readline()
+                if not raw:
+                    break
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
                     continue
-            batch.append(msg)
+                ev = msg.get("ev")
+                if ev == "done":
+                    break
+                if ev == "snap":
+                    self.t = msg["t"]
+                    self.last_snap = msg
+                if ev == "cmd":
+                    traces += 1
+                    if traces > MAX_TRACE_PER_BATCH:
+                        continue
+                batch.append(msg)
+        except (OSError, ValueError):  # broken pipe, or the pipe already closed
+            raw = ""
         if traces > MAX_TRACE_PER_BATCH:
             batch.append({"ev": "ui", "msg": "%d command lines not shown (trace one node, "
                                               "or slow down)" % (traces - MAX_TRACE_PER_BATCH)})
         self.broadcast(batch)
+        if not raw:
+            self.exited()
 
     # -- clients -----------------------------------------------------------
     def broadcast(self, batch):
@@ -134,7 +179,7 @@ class Sim:
 
     def state(self):
         return {"ev": "ui_state", "speed": self.speed, "paused": self.paused,
-                "seed": self.seed, "script": self.script_name,
+                "seed": self.seed, "script": self.script_name, "running": not self.dead,
                 "script_left": len(self.script),
                 "scenarios": sorted(os.path.splitext(os.path.basename(p))[0]
                                     for p in glob.glob(os.path.join(SCENARIOS, "*.sim")))}
@@ -189,43 +234,76 @@ class Sim:
         self.broadcast([{"ev": "ui", "msg": "playing scenario %s (%d steps)" % (name, len(steps))}])
 
     def run(self):
+        # The clock thread must never die: an exception is reported and the
+        # loop goes on, and a simulator that exited is started again.
         while True:
             started = time.monotonic()
-            while not self.commands.empty():
-                text = self.commands.get()
-                if text.startswith("ui "):
-                    self.ui_command(text[3:])
-                else:
-                    self.exchange(text)
-            run_ms = 0.0
-            if self.step_ms > 0:
-                run_ms, self.step_ms = self.step_ms, 0.0
-            elif not self.paused:
-                run_ms = TICK_S * 1000.0 * self.speed
-            # Stop exactly at the next scenario step.
-            while run_ms > 0 and self.script:
-                due_ms = (self.script[0][0] - self.t) * 1000.0
-                if due_ms > run_ms:
-                    break
-                if due_ms > 0:
-                    self.exchange("run %.3f" % due_ms)
-                    run_ms -= due_ms
-                t, cmd = self.script.pop(0)
-                self.exchange(cmd)
-                if not self.script:
-                    self.broadcast([{"ev": "ui", "msg": "scenario %s finished" % self.script_name},
-                                    self.state()])
-            if run_ms > 0:
-                self.exchange("run %.3f" % run_ms)
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001 (report anything, keep the clock)
+                self.broadcast([{"ev": "error", "msg": "ui server: %r" % e}])
             time.sleep(max(0.0, TICK_S - (time.monotonic() - started)))
 
+    def tick(self):
+        while not self.commands.empty():
+            text = self.commands.get()
+            if text.startswith("ui "):
+                self.ui_command(text[3:])
+            else:
+                self.exchange(text)
+        if self.dead:
+            if time.monotonic() - self.last_start >= RESTART_S:
+                self.start()
+                self.broadcast([self.state()])
+            return
+        run_ms = 0.0
+        if self.step_ms > 0:
+            run_ms, self.step_ms = self.step_ms, 0.0
+        elif not self.paused:
+            run_ms = TICK_S * 1000.0 * self.speed
+        # Stop exactly at the next scenario step.
+        while run_ms > 0 and self.script and not self.dead:
+            due_ms = (self.script[0][0] - self.t) * 1000.0
+            if due_ms > run_ms:
+                break
+            if due_ms > 0:
+                self.exchange("run %.3f" % due_ms)
+                run_ms -= due_ms
+            t, cmd = self.script.pop(0)
+            self.exchange(cmd)
+            if not self.script:
+                self.broadcast([{"ev": "ui", "msg": "scenario %s finished" % self.script_name},
+                                self.state()])
+        if run_ms > 0 and not self.dead:
+            self.exchange("run %.3f" % run_ms)
 
-def make_handler(sim):
+
+def make_handler(sim, port):
+    allowed_hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
 
+        def refuse(self, why):
+            body = ("simulator UI: %s; use http://127.0.0.1:%d/\n" % (why, port)).encode()
+            self.send_response(403)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def host_ok(self):
+            """Refuse any other host name (DNS rebinding: a web page whose name
+            points at 127.0.0.1 must not drive the simulator)."""
+            if self.headers.get("Host") in allowed_hosts:
+                return True
+            self.refuse("unknown host %r" % self.headers.get("Host"))
+            return False
+
         def do_GET(self):
+            if not self.host_ok():
+                return
             if self.path in ("/", "/index.html"):
                 with open(os.path.join(HERE, "index.html"), "rb") as f:
                     body = f.read()
@@ -268,8 +346,16 @@ def make_handler(sim):
             self.send_error(404)
 
         def do_POST(self):
+            if not self.host_ok():
+                return
             if self.path != "/cmd":
                 self.send_error(404)
+                return
+            # Same-origin requests only: a page on another site must not send
+            # commands (browsers send Origin with every POST).
+            origin = self.headers.get("Origin")
+            if origin and urllib.parse.urlparse(origin).netloc not in allowed_hosts:
+                self.refuse("cross-origin request from %r" % origin)
                 return
             n = int(self.headers.get("Content-Length", "0"))
             text = self.rfile.read(min(n, 4096)).decode("ascii", "replace").strip()
@@ -293,7 +379,7 @@ def main():
 
     sim = Sim(find_sim(args.sim), os.path.abspath(args.out), args.seed)
     threading.Thread(target=sim.run, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(sim))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(sim, args.port))
     server.daemon_threads = True
     print("LBR simulator UI: http://127.0.0.1:%d/  (Ctrl+C to stop)" % args.port, flush=True)
     try:

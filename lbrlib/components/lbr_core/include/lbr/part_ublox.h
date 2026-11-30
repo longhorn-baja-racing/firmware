@@ -51,12 +51,35 @@
 #define LBR_UBX_KEY_MSGOUT_GSV_UART1 0x209100C5u
 #define LBR_UBX_KEY_MSGOUT_GLL_UART1 0x209100CAu
 #define LBR_UBX_KEY_MSGOUT_VTG_UART1 0x209100B1u
+/* L, constellation and signal enables ([M10] 4.9.21 CFG-SIGNAL, Table 42). */
+#define LBR_UBX_KEY_SIGNAL_GPS_ENA       0x1031001Fu
+#define LBR_UBX_KEY_SIGNAL_GPS_L1CA_ENA  0x10310001u
+#define LBR_UBX_KEY_SIGNAL_SBAS_ENA      0x10310020u
+#define LBR_UBX_KEY_SIGNAL_SBAS_L1CA_ENA 0x10310005u
+#define LBR_UBX_KEY_SIGNAL_GAL_ENA       0x10310021u
+#define LBR_UBX_KEY_SIGNAL_GAL_E1_ENA    0x10310007u
+#define LBR_UBX_KEY_SIGNAL_BDS_ENA       0x10310022u
+#define LBR_UBX_KEY_SIGNAL_BDS_B1_ENA    0x1031000Du /* B1I */
+#define LBR_UBX_KEY_SIGNAL_BDS_B1C_ENA   0x1031000Fu
+#define LBR_UBX_KEY_SIGNAL_QZSS_ENA      0x10310024u
+#define LBR_UBX_KEY_SIGNAL_QZSS_L1CA_ENA 0x10310012u
+#define LBR_UBX_KEY_SIGNAL_GLO_ENA       0x10310025u
 
 /* The MAX-M10S UART default: 9600 baud 8N1, NMEA and UBX in ([MAX] 5.3).
  * (The firmware's own default in [M10] "Configuration defaults" is 38400;
  * the module's setting wins, as [MAX] states for ROM SPG 5.10.) */
 #define LBR_UBX_BAUD_FACTORY 9600u
-#define LBR_UBX_CONFIG_MAX   80u /* bytes of lbr_ublox_nmea_config's frame */
+#define LBR_UBX_CONFIG_MAX   80u /* bytes of either configuration frame */
+
+/*
+ * Navigation rate. The MAX-M10S reaches 10 Hz only with GPS + Galileo (GPS
+ * always with SBAS and QZSS): with its default GPS + Galileo + BeiDou B1I it
+ * tops out at 3 Hz ([MAX] Table 2, default CPU clock, >= 98 % fix rate). So
+ * the setup first turns BeiDou (and GLONASS) off; if the receiver refuses
+ * that (UBX-ACK-NAK), the rate setting asks for LBR_UBX_SLOW_MEAS_MS instead.
+ */
+#define LBR_UBX_FAST_MEAS_MS 100u /* 10 Hz, GPS + Galileo */
+#define LBR_UBX_SLOW_MEAS_MS 500u /* 2 Hz, inside the 3 Hz of any default set */
 
 /* 8-bit Fletcher over `n` bytes ([M10] 3.4): class, id, length, payload. */
 void lbr_ubx_checksum(const uint8_t *p, size_t n, uint8_t *ck_a, uint8_t *ck_b);
@@ -71,7 +94,18 @@ size_t lbr_ubx_frame(uint8_t *out, size_t cap, uint8_t cls, uint8_t id, const ui
 bool lbr_ubx_add_key(uint8_t *payload, size_t cap, size_t *len, uint32_t key, uint32_t value);
 
 /*
- * The UBX-CFG-VALSET frame the GPS driver sends at boot, applied to
+ * The first UBX-CFG-VALSET the GPS driver sends at boot, applied to
+ * `layers`: GPS L1C/A, SBAS, QZSS L1C/A, and Galileo E1 on; BeiDou (B1I and
+ * B1C) and GLONASS off. Every key is set explicitly: the product defaults
+ * differ from the firmware's table ([MAX] 1.3 vs [M10] Table 79). A change
+ * to CFG-SIGNAL restarts the GNSS subsystem: the host waits for the ACK and
+ * then LBR_UBX_SIGNAL_SETTLE_US before the next command ([M10] 4.9.21).
+ * Returns its length, or 0 if it does not fit.
+ */
+size_t lbr_ublox_signal_config(uint8_t *out, size_t cap, uint8_t layers);
+
+/*
+ * The second UBX-CFG-VALSET frame the GPS driver sends at boot, applied to
  * `layers`: UART1 at `baud`, NMEA output on UART1 on, one measurement every
  * `meas_ms` with a solution each, GGA, RMC and GSA once per solution, GSV,
  * GLL and VTG off. Returns its length (at most LBR_UBX_CONFIG_MAX), or 0 if
@@ -98,7 +132,13 @@ void lbr_ubx_ack_feed(lbr_ubx_ack_t *s, const uint8_t *data, size_t n);
  *
  *   send the configuration at 9600 (the MAX-M10S as shipped), then at the
  *   target baud (a receiver that kept its settings on V_BCKP); then listen
- *   at the target baud.
+ *   at the target baud. At each baud the configuration is two frames: the
+ *   signal setup, then (after its ACK and LBR_UBX_SIGNAL_SETTLE_US, or
+ *   LBR_UBX_ACK_US without an answer: the receiver is not at this baud) the
+ *   NMEA/rate/baud setup, again waiting up to LBR_UBX_ACK_US for its answer.
+ *   Every ACK and NAK is counted per frame (a NAK is a fault: the receiver
+ *   refused the setting); a NAK of the signal setup sets signals_rejected,
+ *   and the driver then sends the slow-rate NMEA frame.
  *   No sentence there within LBR_UBX_LISTEN_US: listen at 9600; sentences
  *   there mean a receiver that ignores UBX (another make): stay at 9600.
  *   Nothing either way: start over (the receiver may still be booting).
@@ -107,14 +147,24 @@ void lbr_ubx_ack_feed(lbr_ubx_ack_t *s, const uint8_t *data, size_t n);
  *
  * A baud is never changed while bytes are still going out (`tx_idle`).
  */
-#define LBR_UBX_LISTEN_US 3000000u
+#define LBR_UBX_LISTEN_US        3000000u
+#define LBR_UBX_ACK_US           1000000u /* [M10] 3.9: ACK/NAK "within one second" */
+#define LBR_UBX_SIGNAL_SETTLE_US 500000u  /* [M10] 4.9.21: 0.5 s after the ACK */
 
 typedef enum : uint8_t {
-    LBR_UBX_SEND,     /* send the frame at bauds[step] */
+    LBR_UBX_SEND,     /* send frame step % 2 at bauds[step / 2] */
+    LBR_UBX_ACK_WAIT, /* waiting for the answer to the frame just sent */
+    LBR_UBX_SETTLE,   /* signal setup acknowledged: GNSS restarting */
     LBR_UBX_LISTEN,   /* at the target baud, waiting for a sentence */
     LBR_UBX_FALLBACK, /* at 9600, waiting for a sentence */
     LBR_UBX_RUNNING,  /* sentences arriving at `baud` */
 } lbr_ubx_phase_t;
+
+typedef enum : uint8_t {
+    LBR_UBX_FRAME_NONE    = 0,
+    LBR_UBX_FRAME_SIGNALS = 1, /* lbr_ublox_signal_config */
+    LBR_UBX_FRAME_NMEA    = 2, /* lbr_ublox_nmea_config */
+} lbr_ubx_frame_t;
 
 typedef struct {
     uint32_t        target_baud;
@@ -127,16 +177,26 @@ typedef struct {
     uint32_t        sentences; /* NMEA sentences counted at its start */
     uint32_t        attempts;  /* configuration rounds sent (wraps) */
     bool            ublox;     /* the receiver answered at the target baud */
+
+    /* Answers to the frames sent, indexed by lbr_ubx_frame_t (wrap). */
+    lbr_ubx_frame_t sent;      /* the frame awaiting its answer */
+    uint32_t        base_acks; /* scanner counts when it was sent */
+    uint32_t        base_naks;
+    uint32_t        acks[3];          /* acknowledged */
+    uint32_t        naks[3];          /* refused: a fault */
+    uint32_t        unanswered[3];    /* no answer within LBR_UBX_ACK_US */
+    bool            signals_rejected; /* the last signal setup was refused */
 } lbr_ubx_setup_t;
 
 typedef struct {
-    uint32_t set_baud; /* nonzero: switch the host UART to this first */
-    bool     send;     /* then send the configuration frame */
+    uint32_t        set_baud; /* nonzero: switch the host UART to this first */
+    lbr_ubx_frame_t send;     /* then send this frame */
 } lbr_ubx_action_t;
 
 void lbr_ubx_setup_init(lbr_ubx_setup_t *s, uint32_t target_baud, uint64_t now_us);
 
 /* One step. `sentences` is the NMEA parser's running count of good
- * sentences; `tx_idle` that the UART has sent everything queued. */
+ * sentences; `ack` the scanner fed with every byte received; `tx_idle` that
+ * the UART has sent everything queued. */
 lbr_ubx_action_t lbr_ubx_setup_step(lbr_ubx_setup_t *s, uint64_t now_us, uint32_t sentences,
-                                    bool tx_idle);
+                                    const lbr_ubx_ack_t *ack, bool tx_idle);

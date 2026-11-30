@@ -16,7 +16,7 @@ carrying an ESP32-C5-WROOM-1 module.
 
 ## 2. Link types
 
-- **Wired sensor link:** every sensor is wired directly to its controller, with the interface its manufacturer recommends (listed per node in section 4). Pin assignments are **TBD** until the schematics are done.
+- **Wired sensor link:** every sensor is wired directly to its controller, with the interface its manufacturer recommends (listed per node in section 4). Pin assignments are **TBD** until the schematics are done; a proposed assignment for every board is in [`docs/gpio-plan.md`](docs/gpio-plan.md).
 - **CAN:** backbone between the 8 CAN controllers, wheel hubs included.
 - **5 GHz WiFi:** Central Controller to Cockpit Controller only.
 
@@ -211,5 +211,7 @@ What the firmware does today (`lbrlib/components/wlink`, exercised by the simula
 - Hardware bring-up of the part drivers (ISM330DHCX, MLX90614, BNO085, ADS131M08, SX1262; written and host-tested, not yet run on hardware) and the cockpit display driver
 - Connector part (keyed 4-pin), fuses, and the wheel hub harness (flex cable, strain relief, sealing)
 - Cockpit battery capacity (an OEM-built rigid pack, charged off the car)
+- Cockpit buttons (2) and status LEDs (2): what each one does, and their pins. The firmware has no
+  driver or setting for them yet
 - GPS antenna placement
 - Fuel flow sensor part (gasoline rated, low flow, low restriction) and tech inspection's view of B.6.6.5

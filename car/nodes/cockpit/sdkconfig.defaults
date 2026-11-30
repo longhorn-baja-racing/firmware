@@ -13,7 +13,8 @@ CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_32=y
 CONFIG_LV_FONT_MONTSERRAT_40=y
 
-# WiFi + lwIP make the app close to 1 MB; use the 1.5 MB single-app table.
 # The cockpit is updated over USB only (docs/deploying.md), so it needs no
-# second slot; this overrides the OTA table in sdkconfig.common.
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# second slot: its own table (partitions.csv: one 6 MB app slot and a core
+# dump partition) replaces the OTA table in sdkconfig.common.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

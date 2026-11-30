@@ -17,10 +17,15 @@
  *
  * Wiring ([DS] 1.2.2): PS0 and PS1 to ground (I2C), BOOTN pulled up, SA0
  * picks address 0x4A (low) or 0x4B (high), 2..4 kOhm pull-ups on SCL/SDA.
- * H_INTN (int_gpio) is optional but strongly recommended: without it every
- * poll that finds the hub idle waits in clock stretching for its next report
- * ([DS] 1.2.2.2), so read() takes at most two transfers per call. NRST
- * (rst_gpio) is optional; without it start() resets the hub over SHTP.
+ * H_INTN (int_gpio) is required: start() refuses without it (a poll of an
+ * idle hub would wait in clock stretching for its next report, [DS]
+ * 1.2.2.2, inside the 100 Hz sampling task). NRST (rst_gpio) is optional;
+ * without it start() resets the hub over SHTP.
+ *
+ * Orientation: the Game Rotation Vector by default (no magnetometer: the
+ * steel frame and the engine disturb it; the heading drifts slowly and
+ * starts at an arbitrary angle), or the Rotation Vector (heading referenced
+ * to magnetic north).
  *
  *     static lbr_bno085_esp_t imu = LBR_BNO085_ESP_DEFAULTS;   // then set pins
  *     lbr_bind(n, CENTRAL_SLOT_CHASSIS, &lbr_bno085, &imu);
@@ -34,7 +39,7 @@ typedef struct {
     /* Set by the app (pins -1 = not wired). */
     int             i2c_port; /* I2C_NUM_0 on every LBR board */
     int             sda_gpio, scl_gpio;
-    int             int_gpio; /* H_INTN, optional */
+    int             int_gpio; /* H_INTN, required */
     int             rst_gpio; /* NRST, optional */
     uint8_t         addr;
     lbr_bno085_rv_t rv; /* rotation vector (magnetometer) or game rotation vector */
@@ -42,6 +47,7 @@ typedef struct {
     /* Driver state. */
     i2c_master_dev_handle_t dev;
     bool                    pins_ready;
+    bool                    int_warned; /* the missing H_INTN was logged */
     uint8_t                 phase;
     uint64_t                phase_us;
     uint64_t                feature_us[LBR_BNO085_GROUPS]; /* last Set Feature sent */
@@ -62,7 +68,7 @@ typedef struct {
         .int_gpio = -1,                                                                            \
         .rst_gpio = -1,                                                                            \
         .addr     = LBR_BNO085_ADDR_SA0_LOW,                                                       \
-        .rv       = LBR_BNO085_RV_ROTATION,                                                        \
+        .rv       = LBR_BNO085_RV_GAME,                                                            \
     }
 
 extern const lbr_driver lbr_bno085;

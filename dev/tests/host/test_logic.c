@@ -2,6 +2,7 @@
 #include "lbr/can.h"
 #include "lbr/logic.h"
 #include "lbr/nodes.h"
+#include "lbr/replay.h"
 #include "lbr_test.h"
 
 /* Car logic (lbr/logic.h): tasks on a grid, signals with status, outputs as
@@ -239,8 +240,116 @@ static void test_duplicate_key(void)
     CHECK(lbr_logic_find(&l, "Dup/Key") == &k_dup_a);
 }
 
+/* A counter kept across restarts, with a reset. */
+static uint32_t s_count;
+static bool     s_restored;
+
+static void count_init(lbr_cycle *c)
+{
+    s_count    = 0;
+    s_restored = lbr_restore(c, &s_count, sizeof s_count);
+}
+
+static void count_periodic(lbr_cycle *c)
+{
+    s_count++;
+    lbr_save(c, &s_count, sizeof s_count);
+}
+
+static void count_reset(lbr_cycle *c)
+{
+    s_count = 0;
+    lbr_save(c, &s_count, sizeof s_count);
+}
+
+static void big_periodic(lbr_cycle *c)
+{
+    uint8_t big[LBR_LOGIC_KEEP_MAX + 1] = {0};
+    lbr_save(c, big, sizeof big);
+}
+
+LBR_TASK(counter, .rate_hz = 10, .init = count_init, .periodic = count_periodic,
+         .reset = count_reset);
+LBR_TASK(big, .rate_hz = 10, .periodic = big_periodic);
+
+static void test_keep_and_reset(void)
+{
+    static lbr_logic_t           l;
+    static const lbr_task *const tasks[] = {&counter, &big};
+    uint8_t                      data[LBR_LOGIC_KEEP_MAX];
+    size_t                       len = 0;
+
+    /* First boot: nothing saved. */
+    lbr_logic_init(&l, tasks, 2, (lbr_logic_sink_t){0});
+    for (uint64_t t = 0; t <= 400000; t += 100000) {
+        lbr_logic_step(&l, t, NULL);
+    }
+    CHECK(!s_restored);
+    CHECK_EQ_U(s_count, 5);
+    CHECK_EQ_U(l.keep_refused, 5); /* too big: counted, never silently kept */
+    CHECK(lbr_logic_keep_take(&l, 0, data, &len));
+    CHECK_EQ_U(len, sizeof s_count);
+    CHECK(!lbr_logic_keep_take(&l, 0, data, &len)); /* taken: clean until it changes */
+    CHECK(!lbr_logic_keep_take(&l, 1, data, &len));
+
+    /* Next boot: the saved state comes back in init. */
+    lbr_logic_init(&l, tasks, 2, (lbr_logic_sink_t){0});
+    CHECK(lbr_logic_keep_offer(&l, "counter", data, len));
+    CHECK(!lbr_logic_keep_offer(&l, "nosuch", data, len));
+    CHECK(!lbr_logic_keep_offer(&l, "counter", data, LBR_LOGIC_KEEP_MAX + 1));
+    lbr_logic_step(&l, 0, NULL);
+    CHECK(s_restored);
+    CHECK_EQ_U(s_count, 6);
+
+    /* A different size (a changed struct) reads as nothing saved. */
+    lbr_logic_init(&l, tasks, 2, (lbr_logic_sink_t){0});
+    CHECK(lbr_logic_keep_offer(&l, "counter", data, 2));
+    lbr_logic_step(&l, 0, NULL);
+    CHECK(!s_restored);
+    CHECK_EQ_U(s_count, 1);
+
+    /* Reset by name; a task without a reset hook, or no such task, is refused. */
+    CHECK_EQ_U(lbr_logic_reset(&l, "counter", 50000, NULL), 0);
+    CHECK_EQ_U(s_count, 0);
+    CHECK(lbr_logic_keep_take(&l, 0, data, &len));
+    CHECK_EQ_U(lbr_get_u32(data), 0);
+    CHECK(lbr_logic_reset(&l, "big", 50000, NULL) == -2);
+    CHECK(lbr_logic_reset(&l, "nosuch", 50000, NULL) == -1);
+
+    /* The KEEP record round-trips, and a replay restores and resets from it. */
+    lbr_keep_rec_t k = {.t_us = 7, .kind = LBR_KEEP_RESTORED, .task = "counter", .len = 4};
+    lbr_put_u32(k.data, 41);
+    uint8_t rec[LBR_KEEP_REC_MAX];
+    size_t  n = lbr_keep_encode(&k, rec, sizeof rec);
+    CHECK_EQ_U(n, 10 + 7 + 4);
+    lbr_keep_rec_t back;
+    CHECK(lbr_keep_decode(rec, n, &back));
+    CHECK(back.t_us == 7 && back.kind == LBR_KEEP_RESTORED && back.len == 4);
+    CHECK(strcmp(back.task, "counter") == 0);
+    CHECK(!lbr_keep_decode(rec, 9, &back));
+    rec[8] = 9;
+    CHECK(!lbr_keep_decode(rec, n, &back)); /* unknown kind */
+    rec[8] = LBR_KEEP_RESTORED;
+
+    static lbr_replay_t r;
+    lbr_replay_init(&r, tasks, 2, (lbr_logic_sink_t){0});
+    lbr_replay_record(&r, LBR_REC_KEEP, rec, n);
+    uint8_t tick[LBR_TICK_REC_SIZE];
+    lbr_tick_encode(&(lbr_tick_t){.t_us = 0, .kind = LBR_TICK_LOGIC}, tick, sizeof tick);
+    lbr_replay_record(&r, LBR_REC_TICK, tick, sizeof tick);
+    CHECK(s_restored);
+    CHECK_EQ_U(s_count, 42);
+    lbr_keep_rec_t reset = {.t_us = 50000, .kind = LBR_KEEP_RESET, .task = "counter"};
+    n                    = lbr_keep_encode(&reset, rec, sizeof rec);
+    CHECK_EQ_U(n, 17);
+    lbr_replay_record(&r, LBR_REC_KEEP, rec, n);
+    CHECK_EQ_U(s_count, 0);
+    CHECK_EQ_U(r.keeps, 2);
+}
+
 int main(void)
 {
+    test_keep_and_reset();
     test_check();
     test_schedule_and_outputs();
     test_missing_and_reasons();

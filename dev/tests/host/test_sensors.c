@@ -91,6 +91,24 @@ static void test_io_parse_valid(void)
     CHECK(c[3].u.pulse.falling);
     CHECK_EQ_U(c[3].u.pulse.stall_ms, 500);
     CHECK(c[3].u.pulse.scale == 60.0f);
+    CHECK_EQ_U(c[3].u.pulse.filter_ns, LBR_IO_PULSE_FILTER_NS); /* default: 500 ns */
+    CHECK_EQ_U(LBR_IO_PULSE_FILTER_NS, 500);
+
+    /* The glitch filter: any window up to the C5's 800 ns, or off. */
+    static const lbr_signal_id_t rpm[] = {LBR_SIG_ENGINE_RPM};
+    lbr_io_chan_t                p;
+    CHECK_EQ_I(lbr_io_parse("pulse gpio=4 scale=60 filter_ns=800", rpm, 1, &p, &lbr_io_chip_esp32c5,
+                            err, sizeof err),
+               0);
+    CHECK_EQ_U(p.u.pulse.filter_ns, 800);
+    CHECK_EQ_I(lbr_io_parse("pulse gpio=4 scale=60 filter_ns=0", rpm, 1, &p, &lbr_io_chip_esp32c5,
+                            err, sizeof err),
+               0);
+    CHECK_EQ_U(p.u.pulse.filter_ns, 0);
+    CHECK(lbr_io_parse("pulse gpio=4 scale=60 filter_ns=801", rpm, 1, &p, &lbr_io_chip_esp32c5, err,
+                       sizeof err) < 0);
+    CHECK(lbr_io_parse("pulse gpio=4 scale=60 filter_ns=-5", rpm, 1, &p, &lbr_io_chip_esp32c5, err,
+                       sizeof err) < 0);
 
     /* Not-fitted channels and a NTC curve. */
     static const lbr_signal_id_t temps[] = {LBR_SIG_TEMP_CVT, LBR_SIG_TEMP_BRAKE_FL};
@@ -140,6 +158,8 @@ static void test_io_parse_rejects(void)
         "-;-;-;servo gpio=27",                                /* unknown kind */
         "-;;-;-",                                             /* empty channel */
         "-;-;din gpio=4 debounce_ms=5000;-",                  /* out of range */
+        "-;-;din gpio=4 filter_ns=100;-",                     /* pulse key on a din */
+        "-;-;-;pulse gpio=27 scale=1 filter_ns=1000",         /* filter too long */
         "-;-;din gpio=4 active=sideways;-",                   /* bad enum */
         "-;-;din gpio=4 =1;-",                                /* empty key */
         "-;-;din gpio=4\x01;-",                               /* not ASCII text */

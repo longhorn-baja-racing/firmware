@@ -8,6 +8,7 @@
 #include "sdkconfig.h"
 #endif
 #include "lbr/node.h"
+#include "lbr/pins.h"
 #include "lbr/timebase.h"
 
 /*
@@ -71,6 +72,23 @@ uint32_t lbr_health_boot_count(void);
 /* Print the programmer's mark (lbr/mark.h) on the console at boot. Skipped
  * after a panic, watchdog, or brownout reset so recovery is not held up. */
 void lbr_board_print_mark(void);
+
+/* ------------------------------------------------------------------------ */
+/* Pins                                                                      */
+
+/*
+ * Check a GPIO from Kconfig before any driver touches it (lbr/pins.h), against
+ * the chip this image is built for: an unset pin (unless LBR_PIN_OPTIONAL),
+ * one that does not exist, one of the flash/PSRAM pins, or a USB D-/D+ pin
+ * while USB-Serial-JTAG is in use (the console or the USB link; added to
+ * `flags` here) is refused: false, with an error naming `what` in the log.
+ * A strapping pin passes with a warning. Each message is logged once per
+ * boot, so a part's start() may call this on every retry.
+ */
+bool lbr_pin_ok(const char *what, int pin, unsigned flags);
+
+/* The pin table this image checks against. */
+const lbr_pin_chip_t *lbr_pin_chip(void);
 
 /* ------------------------------------------------------------------------ */
 /* On-chip inputs                                                            */

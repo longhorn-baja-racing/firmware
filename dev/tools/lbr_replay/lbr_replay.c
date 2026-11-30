@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "car_logic.h"
 #include "lbr/bytes.h"
@@ -190,6 +191,19 @@ static size_t compare(void)
     return diff + extra;
 }
 
+/* True when `a` and `b` name the same file: the same path, or (when both
+ * exist) the same device and inode, so a link or another spelling of the
+ * path is caught too. */
+static bool same_file(const char *a, const char *b)
+{
+    if (strcmp(a, b) == 0) {
+        return true;
+    }
+    struct stat sa, sb;
+    return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_ino != 0 && sa.st_dev == sb.st_dev &&
+           sa.st_ino == sb.st_ino;
+}
+
 static int usage(void)
 {
     fprintf(stderr, "usage: lbr_replay RUN.lbrlog [OUT.lbrlog] [--check] [--drop-task NAME]\n");
@@ -217,6 +231,13 @@ int main(int argc, char **argv)
     }
     if (in == NULL) {
         return usage();
+    }
+    if (out != NULL && same_file(in, out)) {
+        fprintf(stderr,
+                "lbr_replay: %s is the input log; write the replay to another file (the "
+                "recording is never overwritten)\n",
+                out);
+        return 2;
     }
     size_t   len;
     uint8_t *data = read_file(in, &len);

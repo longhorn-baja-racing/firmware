@@ -78,6 +78,8 @@ const char *lbr_unit_name(lbr_unit_t unit)
         [LBR_UNIT_UNIX_S]      = "unix_s",
         [LBR_UNIT_BITMASK]     = "bitmask",
         [LBR_UNIT_ML_PER_MIN]  = "mL/min",
+        [LBR_UNIT_ML]          = "mL",
+        [LBR_UNIT_KM_PER_H]    = "km/h",
     };
     return ((unsigned)unit < LBR_UNIT_COUNT_) ? names[unit] : "?";
 }
