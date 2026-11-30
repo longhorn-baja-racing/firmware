@@ -2,6 +2,7 @@ menu "LBR stress node: ADS131M08 strain ADC"
 
     config LBR_STRESS_ADC_SCLK_GPIO
         int "ADS131M08 SCLK GPIO"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -12,6 +13,7 @@ menu "LBR stress node: ADS131M08 strain ADC"
 
     config LBR_STRESS_ADC_MOSI_GPIO
         int "ADS131M08 DIN GPIO (MOSI)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -19,6 +21,7 @@ menu "LBR stress node: ADS131M08 strain ADC"
 
     config LBR_STRESS_ADC_MISO_GPIO
         int "ADS131M08 DOUT GPIO (MISO)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -26,6 +29,7 @@ menu "LBR stress node: ADS131M08 strain ADC"
 
     config LBR_STRESS_ADC_CS_GPIO
         int "ADS131M08 CS GPIO"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -34,6 +38,7 @@ menu "LBR stress node: ADS131M08 strain ADC"
 
     config LBR_STRESS_ADC_DRDY_GPIO
         int "ADS131M08 DRDY GPIO (-1 = not wired)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -44,6 +49,7 @@ menu "LBR stress node: ADS131M08 strain ADC"
 
     config LBR_STRESS_ADC_SYNC_RST_GPIO
         int "ADS131M08 SYNC/RESET GPIO (-1 = not wired)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -58,11 +64,14 @@ menu "LBR stress node: ADS131M08 strain ADC"
         help
             ADS131M08 PGA gain, the same on every channel. Full scale is
             +/-1.2 V / gain with the internal reference: +/-37.5 mV at 32,
-            which a quarter bridge at 3.3 V excitation and gauge factor 2
-            reaches at about +/-22700 microstrain. Gains of 8 and above
+            which a quarter bridge at 2.5 V excitation and gauge factor 2
+            reaches at about +/-30000 microstrain. Gains of 8 and above
             need both inputs of each channel between AGND - 1.3 V and
-            AVDD - 1.8 V (1.5 V at AVDD = 3.3 V; datasheet 6.3): check the
-            bridge's common-mode voltage against that.
+            AVDD - 1.8 V (1.5 V at AVDD = 3.3 V; datasheet SBAS950B 6.3).
+            A bridge sits at half its excitation, so at gain 8 or more the
+            excitation must be 3000 mV or less: the driver refuses to start
+            otherwise (the slot reports SENSOR_FAULT, and the reason is in
+            the log and in the session params, sensor.0.params).
 
         config LBR_STRESS_ADC_GAIN_1
             bool "1 (+/-1.2 V)"
@@ -117,11 +126,20 @@ menu "LBR stress node: ADS131M08 strain ADC"
     config LBR_STRESS_EXCITATION_MV
         int "Bridge excitation (mV)"
         range 100 5000
-        default 3300
+        default 2500
         help
             The voltage across each bridge. Measure it on the board and
             enter it: strain scales directly with it. Recorded in every
             session.
+
+            At PGA gains of 8 and above the ADS131M08's inputs must stay at
+            or below AVDD - 1.8 V = 1.5 V (datasheet SBAS950B 6.3), and a
+            bridge's outputs sit at about half its excitation: so 3000 mV
+            at most there. 2500 mV (default) leaves the inputs at 1.25 V,
+            250 mV of margin for bridge imbalance and the excitation's
+            tolerance. A higher excitation with gain 8 or more is refused at
+            start (the slot reports SENSOR_FAULT with the reason in the log
+            and in sensor.0.params); change the gain or the excitation.
 
     config LBR_STRESS_GAUGE_FACTOR_X1000
         int "Gauge factor x 1000"

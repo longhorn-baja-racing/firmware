@@ -113,7 +113,12 @@ bool lbr_ads131m08_cal_valid(const lbr_ads131m08_cal_t *cal)
 
 float lbr_ads131m08_microstrain(const lbr_ads131m08_cal_t *cal, size_t ch, int32_t code)
 {
-    float v_uv = lbr_ads131m08_code_to_uv(code, cal->gain);
+    return lbr_ads131m08_microstrain_f(cal, ch, (float)code);
+}
+
+float lbr_ads131m08_microstrain_f(const lbr_ads131m08_cal_t *cal, size_t ch, float code)
+{
+    float v_uv = code * (LBR_ADS131M08_VREF_UV / (float)cal->gain) / 8388608.0f; /* 2^23 */
     if (cal->zeroed && ch < LBR_ADS131M08_CHANNELS) {
         v_uv -= cal->zero_uv[ch];
     }
@@ -121,6 +126,68 @@ float lbr_ads131m08_microstrain(const lbr_ads131m08_cal_t *cal, size_t ch, int32
      *   = k x v_uv x 1e6 / (mV x gf_x1000) */
     return (float)cal->bridge * v_uv * 1.0e6f /
            ((float)cal->excitation_mv * (float)cal->gauge_factor_x1000);
+}
+
+const char *lbr_ads131m08_common_mode_error(const lbr_ads131m08_cal_t *cal)
+{
+    const unsigned top_mv = LBR_ADS131M08_AVDD_MV - LBR_ADS131M08_CM_HEADROOM_MV;
+    if (cal->gain >= LBR_ADS131M08_CM_LIMITED_GAIN && cal->excitation_mv / 2u > top_mv) {
+        return "bridge common mode (excitation/2) above AVDD-1.8V=1500mV at gain>=8 "
+               "(SBAS950B 6.3): excite at 3000 mV or less, or use gain 4 or less";
+    }
+    return NULL;
+}
+
+bool lbr_ads131m08_status_ok(uint16_t status)
+{
+    return (status & LBR_ADS131M08_STATUS_WLENGTH) == LBR_ADS131M08_STATUS_WL_24 &&
+           (status & LBR_ADS131M08_STATUS_RESET) == 0;
+}
+
+void lbr_ads131m08_acc_add(lbr_ads131m08_acc_t *a, const lbr_ads131m08_frame_t *f)
+{
+    a->frames++;
+    if (!f->crc_ok) {
+        a->bad_crc++;
+        return;
+    }
+    if (!lbr_ads131m08_status_ok(f->response)) {
+        a->bad_status++;
+        a->last_bad_status = f->response;
+        return;
+    }
+    for (size_t i = 0; i < LBR_ADS131M08_CHANNELS; i++) {
+        if ((f->response & (1u << i)) == 0) {
+            continue; /* no new conversion on this channel in this frame */
+        }
+        if (lbr_ads131m08_clipped(f->code[i])) {
+            a->clipped[i] = true;
+        } else if (a->n[i] < UINT16_MAX) {
+            a->sum[i] += f->code[i];
+            a->n[i]++;
+        }
+    }
+}
+
+int lbr_ads131m08_acc_fill(const lbr_ads131m08_acc_t *a, const lbr_ads131m08_cal_t *cal,
+                           lbr_channels *ch)
+{
+    if (a->bad_status > 0) {
+        return -1;
+    }
+    for (size_t i = 0; i < LBR_ADS131M08_CHANNELS && i < lbr_ch_count(ch); i++) {
+        if (a->clipped[i]) {
+            lbr_ch_missing(ch, i, LBR_UNAVAIL_OUT_OF_RANGE);
+        } else if (a->n[i] > 0) {
+            double mean = (double)a->sum[i] / (double)a->n[i];
+            lbr_ch_f32(ch, i, lbr_ads131m08_microstrain_f(cal, i, (float)mean));
+        } else if (a->bad_crc > 0 || a->bad_xfer > 0) {
+            lbr_ch_missing(ch, i, LBR_UNAVAIL_BUS_ERROR);
+        } else {
+            lbr_ch_missing(ch, i, LBR_UNAVAIL_NO_DATA);
+        }
+    }
+    return 0;
 }
 
 static void set_err(char *err, size_t err_len, const char *msg, unsigned index)
@@ -236,12 +303,14 @@ size_t lbr_ads131m08_params(const lbr_ads131m08_cal_t *cal, char *buf, size_t ca
     if (buf == NULL || cap == 0) {
         return 0;
     }
-    int n = snprintf(buf, cap,
-                     "ads131m08 gain=%u osr=16384 odr_sps=%u bridge=%s excitation_mv=%u "
-                     "gf_x1000=%u zero_uv=%s",
-                     (unsigned)cal->gain, LBR_ADS131M08_ODR_SPS, bridge_name(cal->bridge),
-                     (unsigned)cal->excitation_mv, (unsigned)cal->gauge_factor_x1000,
-                     cal->zeroed && cal->zero_text != NULL ? cal->zero_text : "none");
+    const char *why = lbr_ads131m08_common_mode_error(cal);
+    int         n   = snprintf(buf, cap,
+                               "ads131m08 gain=%u osr=16384 odr_sps=%u avg=window bridge=%s "
+                               "excitation_mv=%u gf_x1000=%u zero_uv=%s%s%s",
+                               (unsigned)cal->gain, LBR_ADS131M08_ODR_SPS, bridge_name(cal->bridge),
+                               (unsigned)cal->excitation_mv, (unsigned)cal->gauge_factor_x1000,
+                               cal->zeroed && cal->zero_text != NULL ? cal->zero_text : "none",
+                               why != NULL ? " config_error=" : "", why != NULL ? why : "");
     if (n < 0) {
         buf[0] = '\0';
         return 0;
