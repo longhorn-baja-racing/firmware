@@ -104,11 +104,34 @@ static void test_emissivity(void)
     CHECK(near(lbr_mlx90614_emissivity(0x199A), 0.1f, 1e-5f));
 }
 
+static void test_params(void)
+{
+    char   buf[64];
+    size_t n = lbr_mlx90614_params(true, 0xF332, buf, sizeof buf); /* 0.95 */
+    CHECK(strcmp(buf, "mlx90614 emissivity=0.950") == 0);
+    CHECK_EQ_U(n, strlen(buf));
+    lbr_mlx90614_params(true, 0xFFFF, buf, sizeof buf);
+    CHECK(strcmp(buf, "mlx90614 emissivity=1.000 (factory)") == 0);
+    lbr_mlx90614_params(true, 0xFFFE, buf, sizeof buf); /* rounds to 1.000, but was set */
+    CHECK(strcmp(buf, "mlx90614 emissivity=1.000") == 0);
+    lbr_mlx90614_params(true, 0x199A, buf, sizeof buf);
+    CHECK(strcmp(buf, "mlx90614 emissivity=0.100") == 0);
+    lbr_mlx90614_params(true, 0x0000, buf, sizeof buf);
+    CHECK(strcmp(buf, "mlx90614 emissivity=0.000") == 0);
+    lbr_mlx90614_params(false, 0, buf, sizeof buf);
+    CHECK(strcmp(buf, "mlx90614 emissivity=unknown (no answer at boot)") == 0);
+    char small[9];
+    n = lbr_mlx90614_params(true, 0xFFFF, small, sizeof small);
+    CHECK_EQ_U(n, 8);
+    CHECK(strcmp(small, "mlx90614") == 0);
+}
+
 int main(void)
 {
     RUN(test_pec_datasheet_examples);
     RUN(test_read_word);
     RUN(test_tobj);
     RUN(test_emissivity);
+    RUN(test_params);
     TEST_MAIN_END();
 }

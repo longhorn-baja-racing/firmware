@@ -73,3 +73,16 @@ bool lbr_mlx90614_tobj_c(uint16_t word, float *deg_c, lbr_unavail_reason_t *why)
 
 /* The EEPROM emissivity word as a fraction (0xFFFF = 1.0, section 4.1.3.3). */
 float lbr_mlx90614_emissivity(uint16_t word);
+
+/* The factory emissivity setting, 1.0 (section 4.1.3.3): almost certainly not
+ * set for the target, which reads too cold then. */
+#define LBR_MLX90614_EMISSIVITY_FACTORY 0xFFFFu
+
+/*
+ * The driver's configuration text for the session config (sensor.<i>.params):
+ * "mlx90614 emissivity=0.950" (round(word / 65535, 3)), "mlx90614
+ * emissivity=1.000 (factory)" for 0xFFFF, or "mlx90614 emissivity=unknown
+ * (no answer at boot)" when `known` is false. Returns the length written
+ * (truncated to cap - 1). Printable ASCII.
+ */
+size_t lbr_mlx90614_params(bool known, uint16_t word, char *buf, size_t cap);
