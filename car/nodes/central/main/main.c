@@ -29,6 +29,13 @@ static lbr_bno085_esp_t chassis_imu = {
 static void init(lbr_node *n)
 {
     lbr_bind(n, CENTRAL_SLOT_CHASSIS, &lbr_bno085, &chassis_imu);
+    /* The orientation report in the session config. */
+    if (n->sensors[CENTRAL_SLOT_CHASSIS].driver == &lbr_bno085) {
+        n->sensors[CENTRAL_SLOT_CHASSIS].params =
+            chassis_imu.rv == LBR_BNO085_RV_GAME
+                ? "bno085 orientation=game_rotation_vector (no magnetometer) rate_hz=100"
+                : "bno085 orientation=rotation_vector (magnetometer heading) rate_hz=100";
+    }
 }
 
 LBR_CENTRAL_MAIN(&lbr_plan_central, .logic = &car_logic, .init = init);
