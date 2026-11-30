@@ -57,8 +57,9 @@ static void put_common(out_t *o, const lbr_health_record_t *h)
 }
 
 size_t lbr_status_format(const lbr_health_record_t *gw, const char *log_name,
-                         uint16_t bus_load_permille, const lbr_node_table_t *nodes, uint64_t now_us,
-                         char *buf, size_t cap)
+                         uint16_t bus_load_permille, const lbr_node_table_t *nodes,
+                         const lbr_status_cockpit_t *cockpit, uint64_t now_us, char *buf,
+                         size_t cap)
 {
     out_t o = {buf, cap, 0};
     if (cap == 0) {
@@ -111,6 +112,20 @@ size_t lbr_status_format(const lbr_health_record_t *gw, const char *log_name,
     for (uint8_t id = 1; id < 32u; id++) {
         if ((nodes->missing & (1u << id)) != 0 && lbr_node_table_find(nodes, id) == NULL) {
             put(&o, "%s MISSING (never heard)\n", lbr_node_name(id));
+        }
+    }
+    if (cockpit != NULL && cockpit->enabled) {
+        if (!cockpit->seen) {
+            put(&o, "cockpit MISSING (never heard)\n");
+        } else if (!cockpit->up) {
+            unsigned long ago = now_us > cockpit->last_rx_us
+                                    ? (unsigned long)((now_us - cockpit->last_rx_us) / 1000000u)
+                                    : 0;
+            put(&o, "cockpit LOST %lus\n", ago);
+        } else if (cockpit->battery_valid) {
+            put(&o, "cockpit up battery %u%%\n", (unsigned)(cockpit->battery_pct + 0.5f));
+        } else {
+            put(&o, "cockpit up\n");
         }
     }
     return o.len;

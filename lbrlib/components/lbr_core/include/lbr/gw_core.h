@@ -133,6 +133,7 @@ typedef struct {
     lbr_cockpit_link_t  cockpit;
     lbr_health_record_t last_health;
     uint16_t            bus_load_permille; /* measured over the last heartbeat period */
+    uint64_t            bus_load_since_us; /* start of that period (heartbeat caller) */
     lbr_logic_t         logic;
 
     /* LBR_GW_LOCK_STREAM */
@@ -156,7 +157,7 @@ typedef struct {
     uint64_t listen_since_us; /* shared time the bus started being watched (start) */
 
     atomic_uint   frames_rx;
-    atomic_uint   bus_bits; /* every frame seen on the bus, worst-case bits (as planned) */
+    atomic_uint   bus_bits; /* every frame received or sent, exact on-wire bits */
     atomic_uint   frames_logged;
     atomic_uint   sync_tx_fail;
     atomic_uint   overruns;

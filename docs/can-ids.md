@@ -230,7 +230,13 @@ over the ceiling. From `test_plans`:
 | `corner_fl` .. `corner_br` | 43.5 kbit/s each | 4.4 % each |
 | **total** | **298.5 kbit/s** | **29.9 %** |
 
-The simulator measures about 26 % with real bit stuffing. If the bus gets tight: lower rates in
+The simulator measures about 26 % with real bit stuffing. The Central measures the same way on the
+car: the `bus NN.N%` of its status (`STAT`, WiFi `/status`, BLE) is the exact on-wire bits of every
+frame it received or sent in the last heartbeat period (stuffing from the real id, data, and CRC,
+plus the frame's tail and intermission; `lbr_can_frame_bits`), over the bits the bus could carry
+in that time. It does not include error frames, retransmissions after an error or a lost
+arbitration, or frames the Central's own controller dropped (those are counted in its heartbeat:
+`can_bus_errors`, `can_rx_dropped`). The plan's figure above stays the worst case. If the bus gets tight: lower rates in
 the table, or CAN FD. Every node is an ESP32-C5 now, whose TWAI controllers support CAN FD
 (ESP-IDF `SOC_TWAI_FD_SUPPORTED`), and the MCP2562FD transceivers are FD-capable, but LBRLib
 sends classic frames only: FD would be a protocol change.

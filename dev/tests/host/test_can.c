@@ -54,6 +54,19 @@ static void test_sender_map(void)
     /* Worst-case standard frame: 34 + 64 bits, 24 stuff bits, 13 trailer. */
     CHECK_EQ_U(lbr_can_frame_bits_worst(8), 135u);
     CHECK_EQ_U(lbr_can_frame_bits_worst(0), 55u);
+    /* Exact bits from the real payload (values from an independent bit-level
+     * model): never more than the worst case. */
+    lbr_can_frame_t zeros  = {.id = 0x000, .dlc = 8};
+    lbr_can_frame_t alt    = {.id = 0x555, .dlc = 8};
+    lbr_can_frame_t ones   = {.id = 0x7FF, .dlc = 8};
+    lbr_can_frame_t short3 = {.id = 0x123, .dlc = 3, .data = {1, 2, 3}};
+    memset(alt.data, 0x55, 8);
+    memset(ones.data, 0xFF, 8);
+    CHECK_EQ_U(lbr_can_frame_bits(&zeros), 127u);
+    CHECK_EQ_U(lbr_can_frame_bits(&alt), 112u);
+    CHECK_EQ_U(lbr_can_frame_bits(&ones), 126u);
+    CHECK_EQ_U(lbr_can_frame_bits(&short3), 75u);
+    CHECK(lbr_can_frame_bits(&zeros) <= lbr_can_frame_bits_worst(8));
 }
 
 static void test_field_codec(void)

@@ -84,14 +84,15 @@ static void stream_add(lbr_gw_core_t *c, uint8_t type, const uint8_t *rec, size_
  * Every frame, received or our own, goes through here: authoritative log
  * first, then the live views. `t_us` is the shared time base. `on_bus`: the
  * frame was received or handed to the CAN driver, so it counts toward the
- * measured bus load; our own frames are logged even when CAN is down.
+ * measured bus load (its exact bits, stuffing included); our own frames are
+ * logged even when CAN is down.
  */
 static void handle_frame(lbr_gw_core_t *c, const lbr_can_frame_t *f, uint64_t t_us, bool own_tx,
                          bool on_bus)
 {
     uint8_t flags = own_tx ? LBR_CAN_REC_FLAG_OWN_TX : 0u;
     if (on_bus) {
-        atomic_fetch_add(&c->bus_bits, lbr_can_frame_bits_worst(f->dlc));
+        atomic_fetch_add(&c->bus_bits, lbr_can_frame_bits(f));
     }
     uint8_t rec[LBR_CAN_FRAME_REC_SIZE];
     lbr_can_frame_rec_encode(t_us, flags, f, rec, sizeof rec);
@@ -499,8 +500,18 @@ void lbr_gw_core_logic_tick(lbr_gw_core_t *c)
 size_t lbr_gw_core_status(lbr_gw_core_t *c, const char *log_name, char *buf, size_t cap)
 {
     gw_lock(c, LBR_GW_LOCK_STATE);
+    const lbr_cockpit_link_t *ck      = &c->cockpit;
+    lbr_status_cockpit_t      cockpit = {
+        .enabled       = c->cfg.cockpit_enable && c->links.cockpit != NULL,
+        .seen          = ck->seen,
+        .up            = ck->up,
+        .last_rx_us    = ck->last_rx_us,
+        .battery_valid = ck->have_battery && ck->battery.valid,
+        .battery_pct =
+            ck->battery.type == LBR_VAL_F32 ? ck->battery.v.f32 : (float)ck->battery.v.u32,
+    };
     size_t n = lbr_status_format(&c->last_health, log_name, c->bus_load_permille, &c->nodes,
-                                 c->hal.now_us(c->hal.ctx), buf, cap);
+                                 &cockpit, c->hal.now_us(c->hal.ctx), buf, cap);
     gw_unlock(c, LBR_GW_LOCK_STATE);
     return n;
 }

@@ -320,7 +320,6 @@ void     vbus_event(sim_t *s, int kind); /* 0 = arbitrate, 1 = frame end */
 void     vbus_kick(sim_t *s);            /* a queue became non-empty */
 void     vbus_bus_off(sim_t *s, int node);
 void     vbus_recover(sim_t *s, int node);
-uint32_t vbus_frame_bits(const lbr_can_frame_t *f); /* exact, with bit stuffing */
 
 /* Virtual WiFi (sim_platform.c): a datagram from node `from` to node `to` over the
  * cockpit's link. */
