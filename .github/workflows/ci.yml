@@ -115,26 +115,58 @@ jobs:
       matrix:
         node: [central, powertrain, driver_input, stress, cockpit, corner, pit]
         variant: [default, linkcheck]
+        exclude:
+          # The pit receiver's own sdkconfig.defaults already sets real (vendor)
+          # pins, so its default build links every path; the C5 placeholder pins
+          # would only replace them with pins the S3 does not have.
+          - node: pit
+            variant: linkcheck
         include:
           # The SX127x LoRa radio (the default is the SX1262), so both radio
           # paths keep compiling and linking.
           - node: central
             variant: linkcheck-sx127x
+          # The other three wheel hub positions, built as lbr_deploy.py builds
+          # them (position overlay, own sdkconfig). The plain corner build is FL.
+          - node: corner
+            variant: position-fr
+          - node: corner
+            variant: position-bl
+          - node: corner
+            variant: position-br
+          # The central_s3 bench target (lbr_deploy.py BENCH): the Central app on
+          # an ESP32-S3 dev board, with dev/tools/bench/central_s3.defaults.
+          - node: central
+            variant: bench-s3
     steps:
       - uses: actions/checkout@v4
       - name: Build with warnings as errors
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
-          extra=""
-          if [ "${{ matrix.variant }}" = linkcheck ]; then
-            # Placeholder pins so every hardware path is compiled and linked.
-            extra="-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/ci/sdkconfig.linkcheck"
-          elif [ "${{ matrix.variant }}" = linkcheck-sx127x ]; then
-            extra="-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/ci/sdkconfig.linkcheck;$GITHUB_WORKSPACE/dev/ci/sdkconfig.sx127x"
-          fi
           cd car/nodes/${{ matrix.node }}
-          idf.py -B build $extra build
+          extra=()
+          case "${{ matrix.variant }}" in
+            linkcheck)
+              # Placeholder pins so every hardware path is compiled and linked.
+              extra=("-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/ci/sdkconfig.linkcheck") ;;
+            linkcheck-sx127x)
+              extra=("-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/ci/sdkconfig.linkcheck;$GITHUB_WORKSPACE/dev/ci/sdkconfig.sx127x") ;;
+            position-*)
+              pos="${{ matrix.variant }}"; pos="${pos#position-}"
+              extra=("-DSDKCONFIG=$PWD/sdkconfig.corner_$pos"
+                     "-DLBR_SDKCONFIG_EXTRA=$PWD/positions/$pos.defaults") ;;
+            bench-s3)
+              extra=("-DSDKCONFIG=$PWD/sdkconfig.central_s3" "-DIDF_TARGET=esp32s3"
+                     "-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/tools/bench/central_s3.defaults") ;;
+          esac
+          idf.py -B build "${extra[@]}" build
+          case "${{ matrix.variant }}" in
+            position-*)
+              # The position must have reached the config (lbr_deploy.py checks the same).
+              p="${{ matrix.variant }}"; p="${p#position-}"
+              grep -qx "CONFIG_LBR_CORNER_${p^^}=y" "sdkconfig.corner_$p" ;;
+          esac
       - name: Size report
         shell: bash
         run: |
