@@ -18,6 +18,8 @@ Commands:
       edit a target's settings (pins, inputs) in the config its builds use
   lbr_deploy.py usb TARGET --port PORT [--sync-hardware] [--allow-mismatch]
       build TARGET and flash it over a USB cable plugged into that board
+  lbr_deploy.py coredump TARGET --port PORT
+      read the core dump a panic left in that board's flash (USB cable to it)
   lbr_deploy.py status --port PORT
       ask every CAN node (through the Central) what it runs vs. the local builds
   lbr_deploy.py can --port PORT [TARGET ...] [--force] [--yes] [--skip-missing]
@@ -615,6 +617,21 @@ def cmd_usb(args):
                                                                           watch))
 
 
+def cmd_coredump(args):
+    t = args.target
+    _, build_dir, _, _ = target_paths(t)
+    elf = os.path.join(build_dir, "lbr_%s.elf" % TARGETS[t][0])
+    if not os.path.exists(elf):
+        die("no build of %s (%s). A core dump is read with the ELF of the exact image the board"
+            " runs: check out that release and run: lbr_deploy.py build %s" % (t, elf, t))
+    print("Reading the core dump of %s on %s (the board resets into download mode and back)."
+          % (t, args.port))
+    if run(idf_cmd(t, "-p", args.port, "coredump-info")) != 0:
+        die("could not read a core dump. 'No core dump partition' or an empty dump means the"
+            " board has not panicked since it was flashed; an old flash layout has no core dump"
+            " partition (USB flash it once, docs/deploying.md section 4).")
+
+
 def cmd_status(args):
     central = Central(args.port, args.baud)
     print("%-13s %-10s %-9s %-8s %s" % ("node", "running", "confirmed", "local", ""))
@@ -758,6 +775,9 @@ def main():
     p.add_argument("--port", required=True)
     p.add_argument("--sync-hardware", **sync)
     p.add_argument("--allow-mismatch", **mismatch)
+    p = sub.add_parser("coredump")
+    p.add_argument("target", choices=list(TARGETS))
+    p.add_argument("--port", required=True)
     for name in ("status", "can"):
         p = sub.add_parser(name)
         p.add_argument("--port", required=True)
@@ -775,7 +795,7 @@ def main():
         if t not in TARGETS:
             ap.error("unknown target %s (see: lbr_deploy.py list)" % t)
     {"list": cmd_list, "build": cmd_build, "menuconfig": cmd_menuconfig, "usb": cmd_usb,
-     "status": cmd_status, "can": cmd_can}[args.cmd](args)
+     "coredump": cmd_coredump, "status": cmd_status, "can": cmd_can}[args.cmd](args)
 
 
 if __name__ == "__main__":
