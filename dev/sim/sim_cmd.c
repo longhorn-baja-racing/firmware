@@ -53,6 +53,28 @@ static bool has_circuit(const sim_t *s, lbr_signal_id_t sig)
     return false;
 }
 
+/* Parse a `set` value. Digital parts take anything, NaN and infinity included
+ * (a part returning garbage; the firmware must catch it). A pulse or digital
+ * input only sees edges or levels, so it takes a finite value >= 0: a broken
+ * pickup is `open <SIGNAL>`, never a negative rate. */
+static int set_value(sim_t *s, const lbr_signal_info_t *info, const char *text, double *out)
+{
+    char  *end = NULL;
+    double v   = strtod(text, &end);
+    if (end == text || *end != '\0') {
+        return err(s, "set %s: '%s' is not a number", info->name, text);
+    }
+    int kind = world_input_kind(s, info->id);
+    if ((kind == LBR_IO_PULSE || kind == LBR_IO_DIN) && !(isfinite(v) && v >= 0.0)) {
+        return err(s,
+                   "set %s: a %s input cannot read %s (give a finite value >= 0; "
+                   "'open %s' is a broken sensor)",
+                   info->name, kind == LBR_IO_PULSE ? "pulse" : "digital", text, info->name);
+    }
+    *out = v;
+    return 0;
+}
+
 static int need_node(sim_t *s, const char *name)
 {
     int i = name != NULL ? sim_node_index(s, name) : -1;
@@ -509,8 +531,12 @@ int sim_command(sim_t *s, const char *line)
             if (nt < 3) {
                 return err(s, "usage: set <SIGNAL> <value>");
             }
+            double v;
+            if (set_value(s, info, tok[2], &v) < 0) {
+                return -1;
+            }
             o->set   = true;
-            o->value = (float)atof(tok[2]);
+            o->value = v;
         }
     } else if (strcmp(c, "wifi") == 0) {
         /* wifi <node> up|down|loss <permille>: the cockpit's link. */

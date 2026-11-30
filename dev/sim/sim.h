@@ -241,9 +241,9 @@ typedef struct {
 } sim_value_t;
 
 typedef struct {
-    float value;
-    bool  set;  /* manual override of the model value */
-    bool  open; /* electrical open circuit on this channel */
+    double value;
+    bool   set;  /* manual override of the model value */
+    bool   open; /* electrical open circuit on this channel */
 } sim_override_t;
 
 struct sim {
@@ -320,6 +320,9 @@ void world_init(sim_world_t *w);
 void world_step(sim_t *s, double dt);
 void world_bind_sensors(sim_t *s, int node);
 bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v);
+/* How `sig` is wired: an lbr_io kind (LBR_IO_PULSE, ...) for an on-chip input,
+ * -1 for a digital part, a receiver, or a computed value. */
+int world_input_kind(const sim_t *s, lbr_signal_id_t sig);
 
 /* Scheduler (sim_core.c) */
 typedef enum {
