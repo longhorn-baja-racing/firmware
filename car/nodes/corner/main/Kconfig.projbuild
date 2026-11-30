@@ -24,4 +24,72 @@ menu "LBR corner node"
         default 2 if LBR_CORNER_BL
         default 3 if LBR_CORNER_BR
 
+    menu "Suspension IMU (ISM330DHCX on SPI)"
+
+        config LBR_CORNER_IMU_SPI_SCLK_GPIO
+            int "SPI SCLK GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the ISM330DHCX SCL/SPC pin (SPI clock). From the
+                wheel PCB schematic; -1 = not set, and the IMU reports
+                SENSOR_FAULT. The same image runs on all four wheel hubs, so
+                the pins belong to the board design, not to a corner.
+
+        config LBR_CORNER_IMU_SPI_MOSI_GPIO
+            int "SPI MOSI GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the ISM330DHCX SDA/SDI pin (data into the IMU).
+                -1 = not set.
+
+        config LBR_CORNER_IMU_SPI_MISO_GPIO
+            int "SPI MISO GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the ISM330DHCX SDO/SA0 pin (data out of the IMU).
+                -1 = not set.
+
+        config LBR_CORNER_IMU_SPI_CS_GPIO
+            int "SPI CS GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the ISM330DHCX CS pin (active low; the IMU is
+                in SPI mode while CS is driven). -1 = not set.
+
+    endmenu
+
+    menu "Brake temperature (MLX90614 on I2C/SMBus)"
+
+        config LBR_CORNER_IR_SDA_GPIO
+            int "I2C SDA GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the MLX90614 SDA pin. The bus runs at 100 kHz
+                (the part's SMBus limit) with the internal pull-ups on; fit
+                external pull-ups to 3.3 V on the board. -1 = not set, and the
+                brake temperature reports SENSOR_FAULT.
+
+        config LBR_CORNER_IR_SCL_GPIO
+            int "I2C SCL GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the MLX90614 SCL pin. -1 = not set.
+
+        config LBR_CORNER_IR_ADDR
+            hex "SMBus address"
+            range 0x01 0x7F
+            default 0x5A
+            help
+                7-bit SMBus address of the MLX90614 (factory default 0x5A).
+                Change it only if the part's EEPROM address was reprogrammed
+                on the bench; firmware never writes the EEPROM.
+
+    endmenu
+
 endmenu
