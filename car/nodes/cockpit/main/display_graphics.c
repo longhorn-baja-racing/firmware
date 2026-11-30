@@ -3,16 +3,18 @@
 #include <math.h>
 #include <stdio.h>
 
-#define DASHBOARD_BG        0x101820
-#define TILE_BG             0x1B2833
-#define TEXT_COLOR          0xF1F5F8
-#define MUTED_COLOR         0x9AAAB7
-#define FUEL_WARNING_COLOR  0xFF453A
-#define TACH_NORMAL_COLOR   0x34C759
-#define TACH_WARN_COLOR     0xFFC247
-#define TACH_REDLINE        0xE9545C
-#define STRESS_DANGER_RATIO 0.80f
-#define TEMP_DANGER_C       100.0f
+#define DASHBOARD_BG       0x101820
+#define TILE_BG            0x1B2833
+#define TEXT_COLOR         0xF1F5F8
+#define MUTED_COLOR        0x9AAAB7
+#define FUEL_WARNING_COLOR 0xFF453A
+/* Full scale of the fuel flow bar, mL/min (the engine burns well under it). */
+#define FUEL_FLOW_FULL_ML_MIN 100.0f
+#define TACH_NORMAL_COLOR     0x34C759
+#define TACH_WARN_COLOR       0xFFC247
+#define TACH_REDLINE          0xE9545C
+#define STRESS_DANGER_RATIO   0.80f
+#define TEMP_DANGER_C         100.0f
 
 typedef struct {
     lv_obj_t *viewport;
@@ -25,7 +27,7 @@ typedef struct {
     lv_obj_t *temperature_value_labels[COCKPIT_GRAPHICS_BRAKE_COUNT + 1];
     lv_obj_t *fuel_value;
     lv_obj_t *fuel_bar;
-    lv_obj_t *fuel_warning;
+    lv_obj_t *fuel_unit;
     int32_t   rpm;
 } dashboard_t;
 
@@ -314,10 +316,10 @@ lv_obj_t *cockpit_graphics_create(lv_obj_t *parent)
     lv_obj_set_flex_flow(fuel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(fuel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     make_label(fuel, "FUEL", MUTED_COLOR, &lv_font_montserrat_20);
-    s_dashboard.fuel_value = make_label(fuel, "--%", TEXT_COLOR, &lv_font_montserrat_32);
+    s_dashboard.fuel_value = make_label(fuel, "--", TEXT_COLOR, &lv_font_montserrat_32);
     s_dashboard.fuel_bar   = lv_bar_create(fuel);
     lv_bar_set_orientation(s_dashboard.fuel_bar, LV_BAR_ORIENTATION_VERTICAL);
-    lv_bar_set_range(s_dashboard.fuel_bar, 0, 100);
+    lv_bar_set_range(s_dashboard.fuel_bar, 0, (int32_t)FUEL_FLOW_FULL_ML_MIN);
     lv_bar_set_value(s_dashboard.fuel_bar, 0, LV_ANIM_OFF);
     lv_obj_set_size(s_dashboard.fuel_bar, 24, LV_PCT(55));
     lv_obj_set_style_bg_color(s_dashboard.fuel_bar, lv_color_hex(0x344653), LV_PART_MAIN);
@@ -327,8 +329,7 @@ lv_obj_t *cockpit_graphics_create(lv_obj_t *parent)
                               LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(s_dashboard.fuel_bar, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s_dashboard.fuel_bar, 8, LV_PART_INDICATOR);
-    s_dashboard.fuel_warning = make_label(fuel, "LOW", FUEL_WARNING_COLOR, &lv_font_montserrat_20);
-    lv_obj_add_flag(s_dashboard.fuel_warning, LV_OBJ_FLAG_HIDDEN);
+    s_dashboard.fuel_unit = make_label(fuel, "mL/min", MUTED_COLOR, &lv_font_montserrat_20);
 
     resize_viewport(parent, viewport);
     lv_obj_add_event_cb(parent, parent_size_changed, LV_EVENT_SIZE_CHANGED, viewport);
@@ -408,26 +409,17 @@ void cockpit_graphics_update(const cockpit_graphics_data_t *data)
         lv_label_set_text(s_dashboard.temperature_value_labels[i], text);
     }
 
-    if ((data->valid_mask & COCKPIT_GRAPHICS_VALID_FUEL) && isfinite(data->fuel_percent)) {
-        float fuel = fmaxf(0.0f, fminf(data->fuel_percent, 100.0f));
-        (void)snprintf(text, sizeof text, "%.0f%%", (double)fuel);
-        lv_bar_set_value(s_dashboard.fuel_bar, (int32_t)fuel, LV_ANIM_OFF);
-        lv_obj_set_style_text_color(s_dashboard.fuel_value,
-                                    lv_color_hex(fuel <= 20.0f ? FUEL_WARNING_COLOR : TEXT_COLOR),
-                                    0);
-        lv_obj_set_style_bg_color(
-            s_dashboard.fuel_bar,
-            lv_color_hex(fuel <= 20.0f ? FUEL_WARNING_COLOR : TACH_NORMAL_COLOR),
-            LV_PART_INDICATOR);
-        if (fuel <= 20.0f)
-            lv_obj_clear_flag(s_dashboard.fuel_warning, LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_add_flag(s_dashboard.fuel_warning, LV_OBJ_FLAG_HIDDEN);
+    /* Fuel flow, not a level: the car has a flow sensor, no tank sender. */
+    if ((data->valid_mask & COCKPIT_GRAPHICS_VALID_FUEL) && isfinite(data->fuel_ml_min)) {
+        float flow = fmaxf(0.0f, data->fuel_ml_min);
+        (void)snprintf(text, sizeof text, "%.0f", (double)flow);
+        lv_bar_set_value(s_dashboard.fuel_bar, (int32_t)fminf(flow, FUEL_FLOW_FULL_ML_MIN),
+                         LV_ANIM_OFF);
+        lv_obj_set_style_text_color(s_dashboard.fuel_value, lv_color_hex(TEXT_COLOR), 0);
     } else {
-        (void)snprintf(text, sizeof text, "--%%");
+        (void)snprintf(text, sizeof text, "--");
         lv_bar_set_value(s_dashboard.fuel_bar, 0, LV_ANIM_OFF);
         lv_obj_set_style_text_color(s_dashboard.fuel_value, lv_color_hex(MUTED_COLOR), 0);
-        lv_obj_add_flag(s_dashboard.fuel_warning, LV_OBJ_FLAG_HIDDEN);
     }
     lv_label_set_text(s_dashboard.fuel_value, text);
 }

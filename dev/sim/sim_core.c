@@ -394,11 +394,9 @@ int sim_init(sim_t *s, uint64_t seed, const char *out_dir, FILE *out, bool quiet
      * the cockpit (WiFi only). */
     const node_def_t defs[] = {
         {"central", LBR_NODE_CENTRAL, SIM_NODE_CENTRAL, &lbr_plan_central, true, 64},
-        {"imu", LBR_NODE_IMU, SIM_NODE_CAN, &lbr_plan_imu, true, 64},
-        {"powertrain", LBR_NODE_POWERTRAIN, SIM_NODE_CAN, &lbr_plan_powertrain, false, 64},
-        {"driver_input", LBR_NODE_DRIVER_INPUT, SIM_NODE_CAN, &lbr_plan_driver_input, false, 64},
-        {"temperature", LBR_NODE_TEMPERATURE, SIM_NODE_CAN, &lbr_plan_temperature, false, 64},
-        {"stress", LBR_NODE_STRESS, SIM_NODE_CAN, &lbr_plan_stress, false, 64},
+        {"powertrain", LBR_NODE_POWERTRAIN, SIM_NODE_CAN, &lbr_plan_powertrain, true, 64},
+        {"driver_input", LBR_NODE_DRIVER_INPUT, SIM_NODE_CAN, &lbr_plan_driver_input, true, 64},
+        {"stress", LBR_NODE_STRESS, SIM_NODE_CAN, &lbr_plan_stress, true, 64},
         {"corner_fl", LBR_NODE_CORNER_FL, SIM_NODE_CAN, &lbr_plan_corner[0], true, 64},
         {"corner_fr", LBR_NODE_CORNER_FR, SIM_NODE_CAN, &lbr_plan_corner[1], true, 64},
         {"corner_bl", LBR_NODE_CORNER_BL, SIM_NODE_CAN, &lbr_plan_corner[2], true, 64},
@@ -413,7 +411,7 @@ int sim_init(sim_t *s, uint64_t seed, const char *out_dir, FILE *out, bool quiet
     s->out     = out;
     s->quiet   = quiet;
     s->n_nodes = (int)(sizeof defs / sizeof defs[0]);
-    vbus_init(s, 500000u); /* CONFIG_LBR_CAN_BITRATE */
+    vbus_init(s, SIM_CAN_BITRATE);
     world_init(&s->world);
     lbr_bus_decoder_init(&s->decoder);
 

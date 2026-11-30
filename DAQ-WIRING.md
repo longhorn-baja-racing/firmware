@@ -5,102 +5,103 @@ Items marked **(proposed)** are a starting design, not settled. Items marked **T
 
 ## 1. Overview
 
-- 10 controllers (ESP32 / ESP32-C5) on one CAN bus, powered from the car's central battery: 6 on the chassis and 4 wheel hub nodes (Mini ESP32-C5), one at each corner, each with its suspension IMU.
-- 1 wireless Cockpit Controller (ESP32-C5) with its own battery, receiving data over WiFi from the Central Controller.
-- Central Controller sends telemetry off the car over LoRa, logs the whole CAN bus, and has the GPS receiver wired to it.
+**2027 layout (2026-11-29, from the electronics team's BOM).** Every controller is a custom PCB
+carrying an ESP32-C5-WROOM-1 module.
+
+- 8 controllers on one CAN bus, all powered from the car's 12 V battery through the CAN harness: the Central Controller (logger), the Powertrain, Driver Input, and Stress Controllers, and 4 wheel hub PCBs, one at each corner.
+- 1 wireless Cockpit Controller (the driver's display; the BOM calls it "Dashboard") with its own battery, receiving data over 5 GHz WiFi from the Central Controller. In this project "dashboard" means the pit desktop app.
+- The Central Controller logs the whole CAN bus to microSD, sends telemetry off the car over LoRa, and carries the GPS receiver and the chassis IMU.
+- Pit: a Heltec WiFi LoRa 32 V3 (915 MHz) receives the LoRa telemetry.
+- The IMU Controller (CAN node 1) and the Temperature Controller (CAN node 4) of the 2026 outline are gone: the chassis IMU moved to the Central, the brake temperatures to the wheel hubs, the CVT temperature to the Powertrain. Their node ids are retired, never reused.
 
 ## 2. Link types
 
-- **Wired sensor link:** every sensor is wired directly to its controller. The interface for each sensor (analog/ADC, digital GPIO, I2C, SPI, UART, etc.) is **TBD** and will follow the sensor manufacturer's recommendation. Pin assignments are **TBD**. The diagram labels these "GPIO" only as a placeholder.
-- **CAN:** backbone between all 10 controllers, wheel hub nodes included.
-- **5 GHz WiFi:** Central Controller to Cockpit Controller only. Only ESP32-C5 boards are used for WiFi links.
+- **Wired sensor link:** every sensor is wired directly to its controller, with the interface its manufacturer recommends (listed per node in section 4). Pin assignments are **TBD** until the schematics are done.
+- **CAN:** backbone between the 8 CAN controllers, wheel hubs included.
+- **5 GHz WiFi:** Central Controller to Cockpit Controller only.
 
 ## 3. Power
 
-- **Central battery powers:** IMU Controller, Powertrain Controller, Driver Input Controller, Temperature Controller, Stress Controller, and Central Controller (including the GPS receiver).
-- **Own battery packs:** the four wheel hub nodes and Cockpit Controller. The cockpit has no wired connection to the car and communicates over WiFi; each corner stays on CAN for data and time sync.
-- **(proposed)** Run power and CAN together in one 4-wire harness to each controller: battery+, GND, CAN_H, CAN_L. Each controller gets a buck regulator from battery voltage down to 5 V / 3.3 V. Battery voltage is **TBD** (likely 12 V).
-- The harness to each wheel hub node crosses the suspension travel: flex-rated cable, strain relief, and a sealed connector (**TBD** with the harness).
-- **Every own-battery node must last a full Baja endurance race (4 hours) plus margin.** Current draw must be measured to establish runtime. Software reports battery percentage once a second; capacity, charging, and physical voltage calibration remain hardware decisions.
+- **Car battery (12 V) powers** every CAN controller through the harness: 4-pin connector (12 V, GND, CAN_H, CAN_L), two identical connectors per board (daisy chain in and out).
+- **On every CAN PCB:** reverse polarity and transient protection, a 12 V -> 5 V buck (powers the CAN transceiver), and a 5 V -> 3.3 V regulator (the ESP32 and the sensors). Size the 3.3 V rail for WiFi transmit peaks on the Central (WiFi, LoRa transmit, and SD writes together, roughly 0.6-0.8 A): a 3.3 V buck or a 1 A regulator with copper to spread the heat.
+- **Own battery pack:** the Cockpit Controller only (battery, charger/protection, a 3.3 V regulator that works across the cell's range, and a battery sense divider into an ADC1 pin, GPIO 1..6).
+- **Rules (2027 Rev A):** lithium packs must be built by a battery manufacturer in a rigid enclosure (B.10.1.1.2) and Li-ion/LiPo may only be charged off the vehicle with the manufacturer's charger (B.10.1.1.6). If the DAQ shares the brake light's battery, engineering calculations showing at least 11 V for the whole endurance event may be requested (B.10.1.2.3). Connectors must be keyed against reverse polarity (B.10.2.3).
+- The harness to each wheel hub crosses the suspension travel: flex-rated cable, strain relief, and a sealed connector (**TBD** with the harness).
+- **The cockpit battery must last a full Baja endurance race (4 hours) plus margin.** Current draw must be measured to establish runtime. Software reports battery percentage once a second.
 
 ## 4. Nodes and what connects to them
 
-### ESP32-C5, IMU Controller (central battery, CAN node 1)
-- Chassis IMU (wired)
+### Wheel hub PCB (4x, ESP32-C5-WROOM-1-N8R8, CAN nodes 7 to 10)
+- CAN transceiver MCP2562FD
+- Suspension IMU, ISM330DHCX (SPI or I2C), mounted on the upright (not the spinning hub)
+- Wheel speed, hall effect sensor (pulse input)
+- Brake temperature, MLX90614 IR thermometer (I2C/SMBus, 3 V version, narrow field of view; set the emissivity for the rotor)
+- Shock position, linear potentiometer (ADC1 input)
+- One firmware runs on all four; the position (FL, FR, BL, BR) is set at build time. The BOM's RL/RR are the firmware's BL/BR.
 
-### ESP32, Powertrain Controller (central battery, CAN node 2)
-- Fuel Level Sensor (wired)
-- Engine Speed (wired)
-- CVT Speed (wired)
+### Central Controller, the logger (ESP32-C5-WROOM-1-N16R8, CAN node 6)
+- CAN transceiver MCP2562FD
+- microSD breakout (SPI): the authoritative log
+- Chassis IMU, BNO085 (orientation for "which way the car is facing", plus acceleration and rotation rate)
+- GPS, u-blox MAX-M10S (UART, NMEA): position, speed, course. It starts at 9600 baud and 1 Hz; the firmware wants 10 Hz, which needs at least 38400 baud, and the module keeps settings only with backup power (V_BCKP)
+- LoRa transmitter, SX1262 915 MHz (SPI, shares the SD card's bus: the C5 has one SPI host)
+- 5 GHz WiFi access point for the cockpit and the pit, BLE, USB
+- Owns system time sync on CAN; logs every CAN frame
 
-### ESP32, Driver Input Controller (central battery, CAN node 3)
-- Brake Pedal Compression (wired)
-- Gas Pedal Compression (wired)
-- Steering Angle (wired)
+### Powertrain Controller (ESP32-C5-WROOM-1-N8R8, CAN node 2)
+- CAN transceiver MCP2562FD
+- Engine speed, inductive spark plug pickup (needs a clamp and comparator, or an optocoupler, before the GPIO)
+- CVT speed, hall effect sensor (pulse input)
+- CVT temperature, MLX90614 IR thermometer
+- Fuel flow, inline low-flow sensor (pulse output) on the fuel line to the carburetor, nothing in the tank. Rules B.6.6: above the splash shield, 3/16 in SAE J30 line, metal clamps, gravity fed (no pumps), and it must not increase the fuel system's capacity (confirm with tech inspection)
 
-### ESP32, Temperature Controller (central battery, CAN node 4)
-- FL Brake Temp, FR Brake Temp, BL Brake Temp, BR Brake Temp (wired)
-- CVT Temp (wired)
+### Driver Input Controller, the "Cockpit PCB" of the BOM (ESP32-C5-WROOM-1-N8R8, CAN node 3)
+- CAN transceiver MCP2562FD
+- Brake pedal compression, linear potentiometer (ADC1)
+- Gas pedal compression, potentiometer (ADC1)
+- Steering wheel angle, AS5600 magnetic encoder, read through its analog output (ADC1; one turn, so lock-to-lock must stay under 360 deg)
 
-### ESP32, Stress Controller (central battery, CAN node 5)
-- Stress Sensors 1 through 8 (wired)
+### Stress Controller, the "Strain PCB" (ESP32-C5-WROOM-1-N8R8, CAN node 5)
+- CAN transceiver MCP2562FD
+- 8-channel 24-bit ADC ADS131M08 (SPI) with an 8.192 MHz clock oscillator
+- 8 strain gauges, each with bridge completion resistors on the PCB (0.1 %, low drift). The ADS131M08 has only an internal 1.2 V reference, so the bridge excitation must be a precision supply
 
-### Wheel hub nodes (4x Mini ESP32-C5, central battery, CAN nodes 7 to 10)
-- Mini ESP32-C5, FL wheel hub (CAN node 7): FL Suspension IMU (wired)
-- Mini ESP32-C5, FR wheel hub (CAN node 8): FR Suspension IMU (wired)
-- Mini ESP32-C5, BL wheel hub (CAN node 9): BL Suspension IMU (wired)
-- Mini ESP32-C5, BR wheel hub (CAN node 10): BR Suspension IMU (wired)
-- Each sends its own IMU data onto CAN. One firmware runs on all four; the position is set at build time.
+### Cockpit Controller, the "Dashboard" PCB (ESP32-C5-WROOM-1-N8R8, own battery, not on CAN)
+- SPI display, 2 buttons, 2 status LEDs
+- Battery, charger/protection, battery sense divider
+- Receives data from the Central Controller over 5 GHz WiFi
 
-### ESP32-C5, Central Controller (central battery, CAN node 6)
-- LoRa Antenna / radio (wired; off-car telemetry)
-- GPS receiver (wired; any NMEA 0183 module on a UART). Its position, speed, and fix go on CAN like any other sensor (0x600 to 0x602).
-- Sends data to the Cockpit Controller over 5 GHz WiFi.
-- Owns system time sync on CAN (see CAN ID map).
-- Logs every CAN frame. The firmware writes the log to a microSD card on the Central Controller; the card hardware is **TBD**.
-
-### ESP32-C5, Cockpit Controller (own battery)
-- Receives data from the Central Controller over 5 GHz WiFi.
-- No sensors attached.
+### Pit / base station
+- Heltec WiFi LoRa 32 V3 (SX1262, 915 MHz): receives the LoRa telemetry and forwards it to the pit laptop over USB (firmware **TBD**)
 
 ## 5. Topology
 
 ```
-                          [Chassis IMU] --> [ESP32-C5 IMU Controller]
-                                                          | CAN
-[FL Susp IMU]--[Mini C5 FL hub] --------------------------|
-[FR Susp IMU]--[Mini C5 FR hub] --------------------------|  (routing to the hubs TBD)
-[BL Susp IMU]--[Mini C5 BL hub] --------------------------|
-[BR Susp IMU]--[Mini C5 BR hub] --------------------------|
-                                                          | CAN
-         Fuel Level, Engine Speed, CVT Speed --> [ESP32 Powertrain Controller]
-                                                          | CAN
-  Brake Pedal, Gas Pedal, Steering Angle --> [ESP32 Driver Input Controller]
-                                                          | CAN
-FL/FR/BL/BR Brake Temp, CVT Temp --> [ESP32 Temperature Controller]
-                                                          | CAN
-                     Stress Sensors 1-8 --> [ESP32 Stress Controller]
-                                                          | CAN
-               [GPS receiver] --> [ESP32-C5 Central Controller] --- [LoRa radio]
-                                                          ~ 5GHz WiFi
-                            [ESP32-C5 Cockpit Controller]
+FL hub (end) -- Driver Input -- FR hub -- Central -- Stress -- Powertrain -- BL hub -- BR hub (end)
+     |                |              |        |          |           |            |         |
+ IMU, wheel      pedals,         IMU, ...  SD, GPS,   8 strain   engine, CVT,  IMU, ...  IMU, ...
+ speed, shock,   steering                  chassis    gauges     CVT temp,
+ brake temp                                IMU, LoRa             fuel flow
+                                              ~
+                                              ~ 5 GHz WiFi
+                                              ~
+                                     [Cockpit Controller]  (own battery)
 
---  = wired, interface TBD per sensor
-~~  = 5 GHz WiFi
-|   = CAN (one shared bus; physical order, ends, and termination TBD with the harness)
-[Cockpit] = own battery; everything else = central battery
+-- = CAN daisy chain (12 V, GND, CAN_H, CAN_L in one 4-pin harness)
+~~ = 5 GHz WiFi
 ```
 
-## 6. CAN bus spec (proposed)
+## 6. CAN bus spec
 
-- One shared bus of 10 nodes. How it reaches the 4 wheel hubs (daisy-chained through them, or short drops off the trunk) is **TBD** with the harness.
-- Bitrate: 500 kbit/s to start (robust on a vibrating, noisy car). Move to 1 Mbit/s only if bus load measures too high.
+- One shared bus of 8 nodes, daisy-chained through every PCB in this order: FL hub (end), Driver Input, FR hub, Central, Stress, Powertrain, BL hub, BR hub (end).
+- **Bit rate: classic CAN at 1 Mbit/s (decision 2026-11-29).** The 2027 layout adds wheel speed and shock travel at 100 Hz on every hub; at 500 kbit/s the bus would plan about 60 %, over the 50 % ceiling. At 1 Mbit/s it plans about 30 %. The bus is classic CAN even though the transceivers (MCP2562FD) and the ESP32-C5 support CAN FD: FD would be a protocol change.
 - Standard 11-bit IDs. Lower ID = higher priority on the bus.
-- Each ESP32 uses its built-in CAN controller (TWAI) plus an external 3.3 V CAN transceiver chip (e.g. SN65HVD230 or similar).
-- 120 ohm termination resistor at each physical end of the bus only (which nodes sit at the ends is **TBD**).
+- Each ESP32-C5 uses its built-in CAN controller (TWAI) plus an MCP2562FD transceiver: VDD from the 5 V rail, VIO at 3.3 V so TXD/RXD connect directly to the ESP32, STBY tied low (it has an internal pull-up: left floating the transceiver stays in standby and silent).
+- 120 ohm termination on every board behind a solder jumper; close it on the two end boards only (FL hub and BR hub).
 - Twisted pair for CAN_H/CAN_L.
 - Multi-byte values are little-endian. Signed values are int16 unless noted.
-- Target bus load under ~50%. Estimated load with the rates below is about 46% at 500 kbit/s (worst case); verify on the real bus.
+- Target bus load under 50 %. Planned load with the rates below is about 30 % at 1 Mbit/s (worst case); verify on the real bus.
+- A broken wheel hub connector in the middle of the chain (FR, BL) splits the bus; the Central reports every node that goes quiet.
 
 ## 7. CAN ID map (proposed)
 
@@ -113,10 +114,10 @@ The firmware implements this map as a schema (`car/catalog.toml`, exported to `d
 | 0x001 | Central | Time sync | 10 Hz | 0-3: uint32 milliseconds since boot, 4: sync seq, 5-6: epoch (changes every Central boot) |
 | 0x002 | Central | Time sync follow-up **(added)** | 10 Hz | 0: sync seq, 1-7: exact time (us) the matching 0x001 left the Central |
 | 0x010 | Central | Command (start/stop logging, etc.) | on event | 0: command code, 1-7: args |
-| 0x021-0x02A | node 1-10 | Event / fault **(added)** | on event | 0-1: code, 2-3: arg, 4: fault/synced/seq bits, 5-7: time (us, low 24 bits) |
+| 0x021-0x02A | node 2-10 | Event / fault **(added)** | on event | 0-1: code, 2-3: arg, 4: fault/synced/seq bits, 5-7: time (us, low 24 bits) |
 | 0x100 | Driver Input | Pedals + steering | 100 Hz | 0-1: brake, 2-3: gas, 4-5: steering angle, 6-7: uint16 sample counter |
 | 0x200 | Powertrain | Speeds | 100 Hz | 0-1: uint16 engine RPM, 2-3: uint16 CVT RPM, 6-7: uint16 sample counter |
-| 0x201 | Powertrain | Fuel level | 1 Hz | 0-1: fuel level, 6-7: uint16 sample counter |
+| 0x202 | Powertrain | Fuel flow | 10 Hz | 0-1: uint16 fuel flow (0.01 mL/min), 6-7: uint16 sample counter |
 | 0x300 | FL hub | FL IMU accel | 100 Hz | 0-5: accel X/Y/Z, 6-7: uint16 sample counter |
 | 0x301 | FL hub | FL IMU gyro | 100 Hz | 0-5: gyro X/Y/Z, 6-7: uint16 sample counter |
 | 0x302 | FR hub | FR IMU accel | 100 Hz | same as 0x300 |
@@ -125,40 +126,44 @@ The firmware implements this map as a schema (`car/catalog.toml`, exported to `d
 | 0x305 | BL hub | BL IMU gyro | 100 Hz | same as 0x301 |
 | 0x306 | BR hub | BR IMU accel | 100 Hz | same as 0x300 |
 | 0x307 | BR hub | BR IMU gyro | 100 Hz | same as 0x301 |
-| 0x308 | IMU Ctrl | Chassis IMU accel | 100 Hz | same as 0x300 |
-| 0x309 | IMU Ctrl | Chassis IMU gyro | 100 Hz | same as 0x301 |
-| 0x30A | FL hub (node 7) | FL battery | 1 Hz | 0: FL battery percent, 6-7: uint16 sample counter |
-| 0x30B | FR hub (node 8) | FR battery | 1 Hz | same as 0x30A |
-| 0x30C | BL hub (node 9) | BL battery | 1 Hz | same as 0x30A |
-| 0x30D | BR hub (node 10) | BR battery | 1 Hz | same as 0x30A |
+| 0x308 | Central | Chassis IMU accel | 100 Hz | same as 0x300 |
+| 0x309 | Central | Chassis IMU gyro | 100 Hz | same as 0x301 |
+| 0x30E | Central | Chassis orientation | 100 Hz | 0-7: quaternion w, x, y, z as int16 (1/16384) |
+| 0x310 | FL hub | FL wheel | 100 Hz | 0-1: uint16 wheel speed (rpm), 2-3: int16 shock position (0.1 mm), 6-7: uint16 sample counter |
+| 0x311 | FR hub | FR wheel | 100 Hz | same as 0x310 |
+| 0x312 | BL hub | BL wheel | 100 Hz | same as 0x310 |
+| 0x313 | BR hub | BR wheel | 100 Hz | same as 0x310 |
 | 0x400 | Stress | Stress sensors 1-3 | 100 Hz | 0-5: three int16 values, 6-7: uint16 sample counter |
 | 0x401 | Stress | Stress sensors 4-6 | 100 Hz | same as 0x400 |
 | 0x402 | Stress | Stress sensors 7-8 | 100 Hz | 0-3: two int16 values, 6-7: uint16 sample counter |
-| 0x500 | Temperature | Brake temps | 10 Hz | 0-7: FL, FR, BL, BR as int16 (0.1 deg C units) |
-| 0x501 | Temperature | CVT temp | 10 Hz | 0-1: int16 (0.1 deg C units), 6-7: uint16 sample counter |
+| 0x502 | Powertrain | CVT temp | 10 Hz | 0-1: int16 (0.1 deg C units), 6-7: uint16 sample counter |
+| 0x503 | FL hub | FL brake temp | 10 Hz | 0-1: int16 (0.1 deg C units), 6-7: uint16 sample counter |
+| 0x504 | FR hub | FR brake temp | 10 Hz | same as 0x503 |
+| 0x505 | BL hub | BL brake temp | 10 Hz | same as 0x503 |
+| 0x506 | BR hub | BR brake temp | 10 Hz | same as 0x503 |
 | 0x600 | Central | GPS position **(added)** | 10 Hz | 0-3: int32 latitude, 4-7: int32 longitude (1e-7 deg) |
 | 0x601 | Central | GPS motion **(added)** | 10 Hz | 0-1: uint16 speed (0.01 m/s), 2-3: uint16 course (0.01 deg), 4-5: int16 altitude (0.1 m), 6-7: uint16 sample counter |
 | 0x602 | Central | GPS status **(added)** | 10 Hz | 0-3: uint32 UTC (Unix s), 4: fix type, 5: satellites, 6-7: uint16 HDOP (0.01) |
 | 0x60A | Central | Cockpit status **(added)** | 1 Hz | 0: cockpit battery %, 1: link OK, 6-7: uint16 sample counter |
-| 0x701 | IMU Ctrl | Heartbeat | 1 Hz | 0: state, 1: error flags |
-| 0x702 | Powertrain | Heartbeat | 1 Hz | same |
+| 0x702 | Powertrain | Heartbeat | 1 Hz | 0: state, 1: error flags |
 | 0x703 | Driver Input | Heartbeat | 1 Hz | same |
-| 0x704 | Temperature | Heartbeat | 1 Hz | same |
 | 0x705 | Stress | Heartbeat | 1 Hz | same |
 | 0x706 | Central | Heartbeat | 1 Hz | same |
 | 0x707-0x70A | FL, FR, BL, BR hub | Heartbeat | 1 Hz | same |
-| 0x700 + 16n + p | node n (1-10) | Health detail page p (0-11) **(added)** | 1 Hz | 0-7: one page of the full health record (versions, counters, bus errors, sync error) |
+| 0x700 + 16n + p | node n (2-10) | Health detail page p (0-11) **(added)** | 1 Hz | 0-7: one page of the full health record (versions, counters, bus errors, sync error) |
 
-Scaling/units for pedals, steering, fuel, IMU, and stress values are **TBD** until sensors are chosen; the firmware uses provisional scales (pedals 0.01 %, steering 0.1 deg, fuel 0.1 %, accel 0.01 m/s^2, gyro 0.001 rad/s, stress 1 microstrain) recorded in the frame table, so changing one is a one-line schema change. Rates are starting points.
+Retired with the 2027 layout (a log may still hold them; never reuse): 0x201 fuel level, 0x30A-0x30D wheel hub batteries, 0x500 brake temps and 0x501 CVT temp from the Temperature Controller, and every id of nodes 1 and 4.
+
+Scaling/units for pedals, steering, fuel flow, shock position, IMU, and stress values are **TBD** until the parts are calibrated; the firmware uses provisional scales (pedals 0.01 %, steering 0.1 deg, fuel flow 0.01 mL/min, shock 0.1 mm, accel 0.01 m/s^2, gyro 0.001 rad/s, stress 1 microstrain) recorded in the frame table, so changing one is a one-line schema change. Rates are starting points.
 
 Firmware conventions on top of the table:
 
-- **Sample counter = time.** Every node samples on a grid of the shared clock (sample k at k x period), so the uint16 counter is k mod 65536 and the Central rebuilds each sample's exact time from it. Frames without a counter (0x500, 0x600, 0x602: their 8 bytes are full) are stamped at the last grid point before reception, which holds while a frame is delivered within one period; their losses show in the sender's heartbeat counters.
-- **Decision (protocol v5, 2026-11): a counter wherever it fits.** Every frame with two free bytes carries the counter (0x201, 0x30A-0x30D, 0x501, 0x60A), and the 100 Hz stress data moved from two frames of four values to three frames of up to three values plus a counter (0x400-0x402, about 2.7 % more bus load), so every stress sample has its exact time and every lost one is counted per sample. Brake temperatures (0x500) and GPS position/status (0x600, 0x602) stay without: their fields fill the frame, they run at 10 Hz, and splitting them is not worth the load. Revisit with CAN FD.
+- **Sample counter = time.** Every node samples on a grid of the shared clock (sample k at k x period), so the uint16 counter is k mod 65536 and the Central rebuilds each sample's exact time from it. Frames without a counter (0x30E, 0x600, 0x602: their 8 bytes are full) are stamped at the last grid point before reception, which holds while a frame is delivered within one period; their losses show in the sender's heartbeat counters.
+- **Decision (protocol v5, 2026-11): a counter wherever it fits.** Every frame with two free bytes carries the counter, and the 100 Hz stress data moved from two frames of four values to three frames of up to three values plus a counter (0x400-0x402), so every stress sample has its exact time and every lost one is counted per sample. GPS position/status (0x600, 0x602) stay without: their fields fill the frame and they run at 10 Hz. Since protocol v6 (2027 layout) each brake temperature has its own frame with a counter; the chassis orientation quaternion (0x30E) fills its frame and has none. Revisit with CAN FD.
 - **Missing values are never zero.** Each integer field reserves its 8 lowest (signed) or highest (unsigned) raw values for "unavailable, because ...": not fitted, no data, sensor fault, out of range, not calibrated, bus error. A reading that does not fit its field is sent as out of range.
 - **Heartbeat error flags** (byte 1 of 0x70n): bit0 clock not synced, bit1 sensor fault, bit2 CAN errors, bit3 config rejected, bit4 storage, bit5 simulated data, bit6 data lost this second, bit7 cockpit WiFi link down (Central).
 - **Node presence.** The Central tracks every node by its heartbeat and reports a node that goes quiet (and comes back) as an event, wheel hubs included.
-- Planned load from this table: about 46 % of 500 kbit/s, worst case with bit stuffing (the host tests check it stays under 50 %).
+- Planned load from this table: about 30 % of 1 Mbit/s, worst case with bit stuffing (the host tests check it stays under 50 %).
 
 ## 8. Wireless links (proposed)
 
@@ -166,9 +171,9 @@ The Cockpit Controller is the only wireless node.
 
 - **Central -> Cockpit:** 5 GHz, UDP, Central pushes display data at a modest rate (e.g. 10-20 Hz). No TCP, to avoid retransmit stalls.
 - **Band fallback:** ESP32-C5 is dual-band, so keep the band configurable (5 GHz default, 2.4 GHz fallback) and test both on the car.
-- **Battery reporting:** the cockpit reports its battery once a second over WiFi; corner nodes each
-  report once a second over CAN. The Central logs all five battery levels, forwards them to the
-  cockpit display, and includes them in LoRa telemetry.
+- **Battery reporting:** the cockpit reports its battery once a second over WiFi (it is the only
+  node on its own battery). The Central logs it, puts it on CAN (0x60A), and includes it in LoRa
+  telemetry.
 - **Low battery:** the cockpit display warns at 20% and marks 10% or less critical. The thresholds
   are software defaults and must be checked against the selected battery's usable range.
 - **WiFi power save:** keep disabled (`WIFI_PS_NONE`) for cockpit display latency. Reconsider only
@@ -184,26 +189,26 @@ What the firmware does today (`lbrlib/components/wlink`, exercised by the simula
 
 ## 9. LoRa telemetry
 
-- LoRa bandwidth is very low (a few kbit/s at most), so only a summary is sent off-car (e.g. RPM, speeds, temps, fuel, cockpit battery, heartbeat status at a few Hz). Full-rate data is logged on the car. Exact telemetry packet contents are **TBD**.
+- LoRa bandwidth is very low (a few kbit/s at most), so only a summary is sent off-car (RPM, speeds, temps, fuel flow, GPS, cockpit battery, faults: the `[lora]` list in `car/catalog.toml`). Full-rate data is logged on the car.
+- Radio: SX1262 on the Central, Heltec WiFi LoRa 32 V3 (also SX1262) in the pit, 915 MHz. The firmware's LoRa driver today speaks the older SX127x radios; an SX1262 driver and the pit receiver firmware are **TBD**.
 
 ## 10. Sensor count summary
 
-- IMUs: 5 (4 suspension IMUs on the wheel hub nodes, 1 chassis IMU wired to the IMU Controller)
-- GPS: 1 (wired to the Central Controller)
-- Powertrain: 3 (fuel level, engine speed, CVT speed)
+- IMUs: 5 (4 suspension IMUs on the wheel hubs, 1 chassis IMU on the Central)
+- GPS: 1 (on the Central)
+- Wheel hubs: 4 wheel speed, 4 shock position, 4 brake temperature
+- Powertrain: 4 (engine speed, CVT speed, CVT temperature, fuel flow)
 - Driver inputs: 3 (brake pedal, gas pedal, steering angle)
-- Temperatures: 5 (4 brake, 1 CVT)
-- Stress sensors: 8
-- Total: 25 sensors, 10 CAN controllers (4 of them wheel hub nodes), 1 cockpit node, 1 LoRa radio
+- Strain gauges: 8
+- Total: 37 sensors, 8 CAN controllers (4 of them wheel hubs), 1 cockpit node, 1 LoRa radio on the car, 1 LoRa receiver in the pit
+- ESP32s: 8x ESP32-C5-WROOM-1-N8R8 (4 wheel hubs, powertrain, driver input, stress, cockpit), 1x ESP32-C5-WROOM-1-N16R8 (Central), 1x Heltec WiFi LoRa 32 V3 (pit)
 
 ## 11. Still TBD
 
-- Sensor part numbers, interfaces (ADC / GPIO / I2C / SPI / UART), and scaling
-- Pin assignments on each ESP32
-- CAN transceiver part and connector type
-- Battery voltage, regulators, fuses
-- CAN routing to the 4 wheel hubs, the bus ends, and the hub harness (flex cable, connectors)
-- Battery capacity and charging for the cockpit
-- Data logging hardware (the firmware logs to a microSD card on the Central Controller; the log format is in `docs/protocol.md`)
-- GPS module part and antenna placement
-- LoRa packet contents and rate
+- Pin assignments on each PCB (schematics)
+- Calibration and scaling of every sensor
+- Part drivers in the firmware: ISM330DHCX, MLX90614, BNO085, ADS131M08, SX1262, the cockpit display; and the pit receiver firmware for the Heltec
+- Connector part (keyed 4-pin), fuses, and the wheel hub harness (flex cable, strain relief, sealing)
+- Cockpit battery capacity (an OEM-built rigid pack, charged off the car)
+- GPS antenna placement and the MAX-M10S backup supply
+- Fuel flow sensor part (gasoline rated, low flow, low restriction) and tech inspection's view of B.6.6.5

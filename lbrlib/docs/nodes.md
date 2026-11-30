@@ -45,14 +45,14 @@ frame, and sent; faults are reported as events and in the heartbeat.
 A slot with no `input` in the catalog is read by a part driver you bind in `init()`:
 
 ```c
-static bmi270_t chassis_imu = {.i2c_port = 0, .addr = 0x68};
+static ism330_t hub_imu = {.spi_host = 1, .cs_gpio = CONFIG_LBR_CORNER_IMU_CS_GPIO};
 
 static void init(lbr_node *n)
 {
-    lbr_bind(n, IMU_SLOT_CHASSIS, &bmi270, &chassis_imu);
+    lbr_bind(n, CORNER_SLOT_IMU, &ism330, &hub_imu);
 }
 
-LBR_NODE_MAIN(&lbr_plan_imu, .init = init);
+LBR_NODE_MAIN(&lbr_plan_corner[CONFIG_LBR_CORNER_POSITION], .init = init);
 ```
 
 | Call | |

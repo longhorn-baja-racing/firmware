@@ -2,17 +2,26 @@
 # circuit on one channel is reported on that channel, and its node reports
 # DEGRADED until it is repaired; a value that does not fit its CAN field is
 # OUT_OF_RANGE; nothing is ever published as a fake zero.
-at 3.0  unplug imu chassis
-at 3.5  expect imu state == DEGRADED
-at 3.5  expect imu event:SENSOR_INIT_FAIL >= 1
-at 3.5  expect IMU_CH_ACCEL_X valid == 0
-at 3.5  expect IMU_CH_ACCEL_X reason == SENSOR_FAULT
-at 3.5  expect IMU_FL_ACCEL_X valid == 1
+at 3.0  unplug corner_bl brake
+at 3.5  expect corner_bl state == DEGRADED
+at 3.5  expect corner_bl event:SENSOR_INIT_FAIL >= 1
+at 3.5  expect TEMP_BRAKE_BL valid == 0
+at 3.5  expect TEMP_BRAKE_BL reason == SENSOR_FAULT
+at 3.5  expect WHEEL_SPEED_BL valid == 1
 at 3.5  expect driver_input state == RUN
-at 5.0  plug imu chassis
-at 8.0  expect imu event:SENSOR_RECOVERED >= 1
-at 8.0  expect imu state == RUN
-at 8.0  expect IMU_CH_ACCEL_X valid == 1
+at 5.0  plug corner_bl brake
+at 8.0  expect corner_bl event:SENSOR_RECOVERED >= 1
+at 8.0  expect corner_bl state == RUN
+at 8.0  expect TEMP_BRAKE_BL valid == 1
+
+# The chassis IMU on the Central stops responding: its frames say
+# SENSOR_FAULT; the logger keeps running.
+at 8.0  unplug central chassis
+at 8.5  expect IMU_CH_ACCEL_X reason == SENSOR_FAULT
+at 8.5  expect CHASSIS_QUAT_W reason == SENSOR_FAULT
+at 8.5  expect central log_dropped == 0
+at 8.5  plug central chassis
+at 9.0  expect IMU_FL_ACCEL_X valid == 1
 
 # Broken wire on the brake pedal pot: ADC reads ~0 mV, below the input
 # spec's window.
@@ -35,6 +44,7 @@ at 12.5 expect GAS_PEDAL valid == 1
 at 12.5 set IMU_CH_GYRO_Z 40
 at 13.0 expect IMU_CH_GYRO_Z reason == OUT_OF_RANGE
 at 13.0 auto IMU_CH_GYRO_Z
+at 13.0 expect IMU_CH_ACCEL_X valid == 1
 
 # The GPS receiver on the Central goes quiet: NO_DATA after the parser's 2 s.
 at 13.0 unplug central gps

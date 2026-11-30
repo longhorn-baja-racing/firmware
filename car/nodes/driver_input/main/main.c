@@ -2,10 +2,13 @@
 #include "lbr.h"
 
 /*
- * Driver Input Controller (ESP32, CAN node 3): pedals and steering.
+ * Driver Input Controller (ESP32-C5, CAN node 3; the "cockpit PCB" of the
+ * electronics BOM, on CAN): pedals and steering.
  *
  * Everything is the shared node runtime (lbrlib/components/lbr_node); the slots
- * the catalog marks input = "io" bind from menuconfig (main/Kconfig).
+ * the catalog marks input = "io" bind from menuconfig (main/Kconfig). The
+ * AS5600 steering encoder is read through its analog output (an adc entry), so
+ * it needs no driver.
  */
 
 LBR_NODE_MAIN(&lbr_plan_driver_input);

@@ -387,6 +387,6 @@ def check(entries, values, chip):
     if values.get("LBR_SENSOR_SIM") == "y":
         add("warn", "LBR_SENSOR_SIM", "simulated sensor data: bench only, never race with this")
     br = _int(values, "LBR_CAN_BITRATE")
-    if br is not None and br != 500000:
-        add("warn", "LBR_CAN_BITRATE", "every node must use the same bit rate (the car: 500000)")
+    if br is not None and br != 1000000:
+        add("warn", "LBR_CAN_BITRATE", "every node must use the same bit rate (the car: 1000000)")
     return issues

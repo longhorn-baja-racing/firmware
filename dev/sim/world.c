@@ -48,12 +48,10 @@ void world_init(sim_world_t *w)
     w->mode         = SIM_DRIVE_RACE;
     w->temp_ambient = 31.0;
     w->temp_cvt     = 31.0;
-    w->fuel_pct     = 96.0;
     w->batt_cockpit = 88.0;
     for (int i = 0; i < 4; i++) {
-        w->batt_corner[i] = 96.0 - (double)i;
-        w->travel[i]      = 80.0;
-        w->temp_brake[i]  = 31.0;
+        w->travel[i]     = 80.0;
+        w->temp_brake[i] = 31.0;
     }
 }
 
@@ -133,13 +131,17 @@ void world_step(sim_t *s, double dt)
         w->temp_brake[i] +=
             (w->brake_kpa * share * side - (w->temp_brake[i] - w->temp_ambient) * 0.03) * dt;
     }
-    w->fuel_pct = fmax(0.0, w->fuel_pct - (0.002 + w->throttle * 0.0004) * dt);
+    /* Fuel: about 8 mL/min at idle, about 70 at full throttle. */
+    w->fuel_flow = approach(w->fuel_flow, 8.0 + w->throttle * 0.62, 0.5, dt);
+    /* Wheels: 0.29 m tires; in a turn the outside wheels run faster. */
+    for (int i = 0; i < 4; i++) {
+        double side     = (i % 2) == 0 ? -1.0 : 1.0;
+        double v        = fmax(0.0, w->speed + side * w->yaw_rate * 0.65);
+        w->wheel_rpm[i] = v / (2.0 * PI * 0.29) * 60.0;
+    }
     /* Cockpit battery: a 4 h race plus margin takes it down about 15 %/h
      * here, so a long run shows the drain. */
     w->batt_cockpit = fmax(0.0, w->batt_cockpit - 0.004 * dt);
-    for (int i = 0; i < 4; i++) {
-        w->batt_corner[i] = fmax(0.0, w->batt_corner[i] - (0.0035 + i * 0.0001) * dt);
-    }
 }
 
 static double heading_deg(const sim_world_t *w)
@@ -189,8 +191,9 @@ bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v)
         *v = w->temp_brake[sig - LBR_SIG_TEMP_BRAKE_FL];
         return true;
     }
-    if (sig >= LBR_SIG_CORNER_FL_BATTERY && sig <= LBR_SIG_CORNER_BR_BATTERY) {
-        *v = w->batt_corner[sig - LBR_SIG_CORNER_FL_BATTERY];
+    if (sig >= LBR_SIG_WHEEL_SPEED_FL && sig <= LBR_SIG_SHOCK_POS_BR) {
+        unsigned k = sig - LBR_SIG_WHEEL_SPEED_FL; /* speed, shock per corner */
+        *v         = (k % 2u) == 0 ? w->wheel_rpm[k / 2u] : w->travel[k / 2u] / 1000.0;
         return true;
     }
     switch (sig) {
@@ -212,6 +215,17 @@ bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v)
         case LBR_SIG_IMU_CH_GYRO_Z:
             *v = w->yaw_rate;
             return true;
+        /* Chassis orientation: yaw only (the heading, sensor Z up). */
+        case LBR_SIG_CHASSIS_QUAT_W:
+            *v = cos(w->heading / 2.0);
+            return true;
+        case LBR_SIG_CHASSIS_QUAT_X:
+        case LBR_SIG_CHASSIS_QUAT_Y:
+            *v = 0.0;
+            return true;
+        case LBR_SIG_CHASSIS_QUAT_Z:
+            *v = sin(w->heading / 2.0);
+            return true;
         case LBR_SIG_BRAKE_PEDAL:
             *v = clampd(w->brake_kpa / 54.0, 0.0, 100.0);
             return true;
@@ -227,8 +241,8 @@ bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v)
         case LBR_SIG_CVT_RPM:
             *v = w->cvt_rpm;
             return true;
-        case LBR_SIG_FUEL_LEVEL:
-            *v = w->fuel_pct;
+        case LBR_SIG_FUEL_FLOW:
+            *v = w->fuel_flow;
             return true;
         case LBR_SIG_TEMP_CVT:
             *v = w->temp_cvt;
@@ -481,7 +495,7 @@ static int part_read(lbr_sensor_t *self, uint64_t t_us, lbr_reading_t *out)
     return 0;
 }
 
-/* How each slot of the 2026 car is wired in the simulator. IO specs use the
+/* How each slot of the car is wired in the simulator (every node is an ESP32-C5). IO specs use the
  * menuconfig syntax (CONFIG_LBR_IO_<SLOT>) for the node's chip and are
  * plausible wiring for bench work, not a pin map. Slots not listed are
  * digital parts (SIM_SLOT_DIRECT). */
@@ -494,22 +508,22 @@ typedef struct {
 
 static const wiring_t k_wiring[] = {
     {"driver_input", "inputs", SIM_SLOT_IO,
-     "adc gpio=36 mv0=300 v0=0 mv1=2300 v1=100 lo=150 hi=2450 min=-5 max=105;"
-     "adc gpio=39 mv0=300 v0=0 mv1=2300 v1=100 lo=150 hi=2450 min=-5 max=105;"
-     "adc gpio=35 mv0=200 v0=-180 mv1=2400 v1=180 lo=100 hi=2500"},
+     "adc gpio=1 mv0=300 v0=0 mv1=2300 v1=100 lo=150 hi=2450 min=-5 max=105;"
+     "adc gpio=2 mv0=300 v0=0 mv1=2300 v1=100 lo=150 hi=2450 min=-5 max=105;"
+     "adc gpio=3 mv0=200 v0=-180 mv1=2400 v1=180 lo=100 hi=2500"},
     {"powertrain", "speeds", SIM_SLOT_IO,
-     "pulse gpio=27 scale=60 stall_ms=500;pulse gpio=26 scale=30 stall_ms=1000"},
-    {"powertrain", "fuel", SIM_SLOT_IO, "adc gpio=34 mv0=250 v0=0 mv1=2350 v1=100 lo=120 hi=2480"},
-    {"temperature", "cvt", SIM_SLOT_IO,
-     "adc gpio=32 curve=ntc r25=10000 beta=3950 rpull=2200 vsup=3300 lo=50 hi=3250"},
-    {"corner_fl", "battery", SIM_SLOT_IO,
-     "adc gpio=1 mv0=1600 v0=0 mv1=2100 v1=100 lo=1000 hi=2450 min=0 max=100"},
-    {"corner_fr", "battery", SIM_SLOT_IO,
-     "adc gpio=1 mv0=1600 v0=0 mv1=2100 v1=100 lo=1000 hi=2450 min=0 max=100"},
-    {"corner_bl", "battery", SIM_SLOT_IO,
-     "adc gpio=1 mv0=1600 v0=0 mv1=2100 v1=100 lo=1000 hi=2450 min=0 max=100"},
-    {"corner_br", "battery", SIM_SLOT_IO,
-     "adc gpio=1 mv0=1600 v0=0 mv1=2100 v1=100 lo=1000 hi=2450 min=0 max=100"},
+     "pulse gpio=4 scale=60 stall_ms=500;pulse gpio=5 scale=30 stall_ms=1000"},
+    /* Fuel flow: 20 pulses per mL, so mL/min = 3 x Hz. */
+    {"powertrain", "fuel", SIM_SLOT_IO, "pulse gpio=6 scale=3 stall_ms=2000"},
+    /* Wheel speed: 4 magnets per turn; shock pot: 0..250 mm over 200..2400 mV. */
+    {"corner_fl", "wheel", SIM_SLOT_IO,
+     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
+    {"corner_fr", "wheel", SIM_SLOT_IO,
+     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
+    {"corner_bl", "wheel", SIM_SLOT_IO,
+     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
+    {"corner_br", "wheel", SIM_SLOT_IO,
+     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
     {"central", "gps", SIM_SLOT_NMEA, NULL},
     {"central", "cockpit_status", SIM_SLOT_FIRMWARE, NULL},
     {"cockpit", "battery", SIM_SLOT_IO,

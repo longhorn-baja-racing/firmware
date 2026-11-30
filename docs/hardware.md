@@ -7,19 +7,19 @@
 
 ## Nodes
 
-The node set, power, and topology are [`DAQ-WIRING.md`](../DAQ-WIRING.md). Parts are TBD; the
-signal list of each node is fixed by its plan (generated from `car/catalog.toml`).
+The node set, power, and topology are [`DAQ-WIRING.md`](../DAQ-WIRING.md) (2027 layout, from the
+electronics team's BOM); the signal list of each node is fixed by its plan (generated from
+`car/catalog.toml`). Every node is a custom PCB with an ESP32-C5-WROOM-1 module and, on CAN, an
+MCP2562FD transceiver. Nodes 1 (`imu`) and 4 (`temperature`) are retired.
 
-| Node | Board | Power | Links | Sensors (parts TBD) | SD card |
+| Node | Module | Power | Links | Sensors | SD card |
 | --- | --- | --- | --- | --- | --- |
-| `imu` | ESP32-C5 | central battery | CAN (end of the trunk) | chassis IMU | no |
-| `powertrain` | ESP32 | central battery | CAN | fuel level, engine speed, CVT speed | no |
-| `driver_input` | ESP32 | central battery | CAN | brake pedal, gas pedal, steering angle | no |
-| `temperature` | ESP32 | central battery | CAN | four brake temperatures, CVT temperature | no |
-| `stress` | ESP32 | central battery | CAN | stress sensors 1..8 (bridge amplifier/ADC part) | no |
-| `central` | ESP32-C5 | central battery | CAN (end of the trunk), LoRa, USB, BLE, pit/cockpit WiFi access point | GPS (NMEA) | yes (authoritative log; hardware TBD) |
-| `corner` (x4) | Mini ESP32-C5 | own battery | CAN | suspension IMU, battery level | no |
-| `cockpit` | ESP32-C5 | own battery | WiFi to the Central | own battery level | no |
+| `central` | N16R8 | 12 V harness | CAN, LoRa (SX1262), USB, BLE, pit/cockpit WiFi access point | GPS (MAX-M10S, NMEA), chassis IMU (BNO085) | yes (authoritative log) |
+| `powertrain` | N8R8 | 12 V harness | CAN | engine speed (spark plug pickup), CVT speed (hall), CVT temperature (MLX90614), fuel flow (pulse) | no |
+| `driver_input` | N8R8 | 12 V harness | CAN | brake and gas pedal pots, steering (AS5600 analog out) | no |
+| `stress` | N8R8 | 12 V harness | CAN | strain gauges 1..8 (ADS131M08) | no |
+| `corner` (x4) | N8R8 | 12 V harness | CAN (FL and BR are the chain ends) | suspension IMU (ISM330DHCX), wheel speed (hall), shock position (linear pot), brake temperature (MLX90614) | no |
+| `cockpit` | N8R8 | own battery | WiFi to the Central | own battery level | no |
 
 One `corner` firmware runs on all four wheel hub nodes; `CONFIG_LBR_CORNER_POSITION` (FL, FR, BL,
 BR) picks the node id (7..10). Each node's chip is set in its `sdkconfig.defaults`
@@ -31,14 +31,14 @@ Set per node with `idf.py menuconfig` or in that node's `sdkconfig.defaults` onc
 
 | Function | Settings | Nodes |
 | --- | --- | --- |
-| CAN (TWAI) | `CONFIG_LBR_CAN_TX_GPIO`, `CONFIG_LBR_CAN_RX_GPIO` | the ten CAN nodes |
+| CAN (TWAI) | `CONFIG_LBR_CAN_TX_GPIO`, `CONFIG_LBR_CAN_RX_GPIO` (MCP2562FD STBY tied low: no setting) | the eight CAN nodes |
 | microSD over SPI | `CONFIG_LBR_SD_SPI_{MOSI,MISO,SCLK,CS}_GPIO`, `CONFIG_LBR_SD_CD_GPIO` | central |
 | microSD over SDMMC | `CONFIG_LBR_SD_BUS_SDMMC`, `CONFIG_LBR_SD_SDMMC_4BIT` | alternative (classic ESP32 slot-1 pins) |
-| LoRa (SX127x, SPI) | `CONFIG_LBR_LORA_{SCLK,MOSI,MISO,CS,RST,DIO0}_GPIO` | central (on the C5 it shares the SD card's SPI bus: SCLK/MOSI/MISO must equal the SD pins, or LoRa start fails; own CS) |
+| LoRa (SX127x today, SPI) | `CONFIG_LBR_LORA_{SCLK,MOSI,MISO,CS,RST,DIO0}_GPIO` | central (on the C5 it shares the SD card's SPI bus: SCLK/MOSI/MISO must equal the SD pins, or LoRa start fails; own CS). The board's SX1262 needs a new driver (BUSY and DIO1 instead of DIO0) |
 | USB serial | UART0 through the module's USB-UART bridge (or the C5's USB serial) | central |
 | GPS (NMEA) | `CONFIG_LBR_GPS_{UART_NUM,RX_GPIO,TX_GPIO,BAUD}` | central |
-| On-chip ADC / pulse / digital inputs | `CONFIG_LBR_IO_<SLOT>` input specs (pins inside the spec, see [`sensors.md`](sensors.md)) | powertrain, driver_input, temperature, corner and cockpit battery |
-| Sensor buses (I2C/SPI parts) | per driver, when parts are chosen | IMUs, stress, brake temperatures |
+| On-chip ADC / pulse / digital inputs | `CONFIG_LBR_IO_<SLOT>` input specs (pins inside the spec, see [`sensors.md`](sensors.md)) | powertrain (speeds, fuel flow), driver_input, corner (wheel speed, shock), cockpit battery |
+| Sensor buses (I2C/SPI parts) | per driver, when the drivers are written | IMUs, strain ADC, IR thermometers |
 
 `dev/ci/sdkconfig.linkcheck` contains placeholder pins used only so CI can link every
 hardware path. It is **not** a pin map.
@@ -57,53 +57,61 @@ link"). Every other node is on CAN only.
 
 ## CAN bus
 
-- Bit rate: `CONFIG_LBR_CAN_BITRATE`, **500 kbit/s** (DAQ-WIRING.md; see the budget in
-  [`can-ids.md`](can-ids.md)); every node must match.
-- One shared bus of ten nodes: imu, powertrain, driver_input, temperature, stress, central, and
-  the four wheel hub nodes; twisted pair, 120 ohm termination at the two physical ends only. How
-  the bus reaches the wheel hubs (daisy-chained through them, or short drops off the trunk) and
-  which nodes sit at the ends are TBD with the harness.
-- Transceiver: 3.3 V part (e.g. SN65HVD230, TJA1051T/3) so TX/RX connect directly to the ESP32.
-- Proposed harness: battery+, GND, CAN_H, CAN_L in one 4-wire run to each controller, wheel hubs
-  included, with a buck regulator per controller (battery voltage TBD). The run to each wheel hub
-  crosses the suspension travel: flex-rated cable, strain relief, and a sealed connector.
+- Bit rate: `CONFIG_LBR_CAN_BITRATE`, **1 Mbit/s** classic CAN (DAQ-WIRING.md section 6; see the
+  budget in [`can-ids.md`](can-ids.md)); every node must match.
+- One daisy chain of eight nodes: FL hub (end), driver_input, FR hub, central, stress,
+  powertrain, BL hub, BR hub (end); twisted pair; a 120 ohm termination behind a solder jumper on
+  every board, closed on the two end boards only.
+- Transceiver: MCP2562FD on every CAN board: VDD from the 5 V buck, VIO at 3.3 V so TXD/RXD
+  connect directly to the ESP32, STBY tied low (internal pull-up: floating means standby). It is
+  CAN FD capable; the bus runs classic frames.
+- Harness: 12 V, GND, CAN_H, CAN_L in one 4-pin connector, two identical connectors per board,
+  keyed against reverse polarity (rules B.10.2.3). Each board: reverse polarity and transient
+  protection, 12 V -> 5 V buck, 5 V -> 3.3 V regulator. The run to each wheel hub crosses the
+  suspension travel: flex-rated cable, strain relief, and a sealed connector.
 
 ## Board and memory
 
-- 4 MB flash assumed by `car/nodes/sdkconfig.common`. Every node except the cockpit has two 1.875 MB
-  app slots (`car/nodes/partitions_ota.csv`, the Central its own copy) for updates without a cable
-  ([`deploying.md`](deploying.md)); the cockpit has one 1.5 MB slot and is updated over USB only.
-  Confirm the modules.
-- **Central RAM (measured 2026-11-29 on an ESP32-S3 bench board):** the WiFi access point took
-  about 94 KB of internal RAM at start and BLE about 66 KB, leaving about 3 KB: later tasks could
-  not start (the Central now restarts with "cannot start task ..." instead of running without
-  them). The C5 Central build has about 111 KB of internal RAM left after the image loads, less
-  than WiFi and BLE need together. Choose a Central module with PSRAM (an ESP32-C5 module with
-  "R" in its part number) or drop a link; trimming WiFi buffers alone will not cover it.
+- Modules: ESP32-C5-WROOM-1-N8R8 (8 MB flash, 8 MB PSRAM) everywhere, N16R8 (16 MB flash) on the
+  Central. `car/nodes/sdkconfig.common` still sets 4 MB flash, which runs on both: every node
+  except the cockpit has two 1.875 MB app slots (`car/nodes/partitions_ota.csv`, the Central its
+  own copy) for updates without a cable ([`deploying.md`](deploying.md)); the cockpit has one
+  1.5 MB slot and is updated over USB only.
+- **PSRAM:** enabled on the Central (`CONFIG_SPIRAM`, required) and the cockpit (display
+  buffers). Measured 2026-11-29 on an ESP32-S3 bench board: the WiFi access point took about 94 KB
+  of internal RAM and BLE about 66 KB, leaving about 3 KB, so later tasks could not start; the C5
+  Central build has about 111 KB of internal RAM after the image loads. With PSRAM, heap
+  allocations above 16 KB and the WiFi/lwIP buffers go there. Measure free internal heap on the
+  N16R8 at bring-up. The sensor nodes need no PSRAM (about 30 % of internal RAM).
+- Every board needs a way to be flashed the first time ([`deploying.md`](deploying.md)): USB-C on
+  the C5's native USB (GPIO 13/14) or a UART header with BOOT and EN.
 - The Central runs WiFi, BLE, CAN, SD, LoRa, and GPS together; its WiFi IRAM optimizations are
   moved to flash (`car/nodes/central/sdkconfig.defaults`).
 - The TWAI interrupt is cache-safe (`CONFIG_TWAI_ISR_CACHE_SAFE`), so CAN reception and time
   sync keep running while flash is written (OTA, config push, boot counter).
-- The cockpit and four corner nodes are battery-powered and must last a 4 hour endurance race plus
-  margin. Battery sizing depends on measured average current; WiFi stays at `WIFI_PS_NONE` for
-  latency, and power save is not accepted unless the on-car link meets its latency target with it
-  enabled. Software reports battery levels once per second; cockpit warnings are 20% low and 10%
-  critical. Battery sizing and physical voltage calibration remain hardware decisions.
+- The cockpit is the only battery-powered node and must last a 4 hour endurance race plus margin.
+  Battery sizing depends on measured average current; WiFi stays at `WIFI_PS_NONE` for latency,
+  and power save is not accepted unless the on-car link meets its latency target with it enabled.
+  Software reports its battery once per second; warnings are 20% low and 10% critical. The pack
+  must be OEM-built with a rigid enclosure and charged off the car with its OEM charger (rules
+  B.10.1.1.2, B.10.1.1.6).
 
 ## To verify against the final schematic and harness before bring-up (#15)
 
 - [ ] the Central's internal RAM with WiFi, BLE, SD, LoRa, CAN, and GPS all running (see Board
       and memory: needs PSRAM or fewer links)
-- [ ] per-node GPIO for every setting above (classic ESP32 analog inputs on ADC1 pins 32..39,
-      ESP32-C5 on ADC1 pins 1..6; ADC2 cannot be used with WiFi; C5 pins 15..22 belong to flash)
+- [ ] per-node GPIO for every setting above (ESP32-C5 analog inputs on ADC1 pins 1..6; pins
+      15..22 belong to flash and PSRAM; avoid the strapping pins and USB 13/14)
 - [ ] dividers that keep every analog input inside 150..2450 mV, and conditioning (pull-ups,
       filtering) on pulse pickups
 - [ ] voltage levels and pull-ups on CAN, SD, sensor buses
-- [ ] CAN bit rate, sample point, termination, and topology (routing to the four wheel hubs, stub
-      lengths if they hang off the trunk)
+- [ ] CAN at 1 Mbit/s: sample point, the termination jumpers (closed on FL and BR only), and the
+      chain order; MCP2562FD VIO at 3.3 V and STBY low
 - [ ] the wheel hub harness: flex life over the suspension travel, connector sealing, and
       shielding near the brakes
-- [ ] SD card-detect, LoRa reset/DIO0 wiring, power control of radios and sensors
+- [ ] SD card-detect, SX1262 reset/BUSY/DIO1 wiring, power control of radios and sensors
+- [ ] the spark plug pickup's conditioning circuit; pull-ups on the hall and flow sensor outputs
+- [ ] MAX-M10S at 10 Hz and at least 38400 baud, kept across power cycles (V_BCKP)
 - [ ] the Central's shared SPI bus (SD card + LoRa radio on the ESP32-C5's one SPI host)
 - [ ] brownout threshold vs the vehicle supply (brownout resets are reported next boot)
 - [ ] 5 GHz range from the cockpit to the Central, on the car, and the 2.4 GHz fallback

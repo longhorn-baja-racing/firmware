@@ -11,10 +11,10 @@
  * Shared by the BLE status characteristic, the WiFi status page, and the
  * USB STAT command so all three show the same thing. ASCII only.
  *
- *   central RUN sync sd up 1234s log=00000012.lbrlog can tec0 boff0 bus 45.9%
- *   imu RUN sync up 1200s sens 1 cal 1 fw 0.2.0 SIM
+ *   central RUN sync sd up 1234s log=00000012.lbrlog can tec0 boff0 bus 26.3%
+ *   powertrain RUN sync up 1200s sens 3 cal 2 fw 0.2.0 SIM
  *   stress LOST 12s
- *   temperature MISSING (never heard)
+ *   corner_bl MISSING (never heard)
  *
  * bus_load_permille: the measured bus load (LBR_STATUS_LOAD_UNKNOWN: not shown).
  */

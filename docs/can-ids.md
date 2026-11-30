@@ -1,6 +1,6 @@
 # CAN ID map
 
-Part of protocol version 5. Keep synchronized with the dashboard app and every node's firmware.
+Part of protocol version 6. Keep synchronized with the dashboard app and every node's firmware.
 The map is the one in [`DAQ-WIRING.md`](../DAQ-WIRING.md) section 7; this file adds the bit-level
 rules. The data frames are a schema declared in [`car/catalog.toml`](../car/catalog.toml) (the tables
 below are generated from it by `lbrlib/tools/lbrgen.py`), exported as the `frames` table of
@@ -32,23 +32,21 @@ them (`rx_foreign`).
 
 ### Node ids
 
-Ids 1..10 are the CAN nodes and match DAQ-WIRING's "CAN node N". The cockpit (0x0B) is the
-only node off the bus; it never transmits on CAN.
+Ids 1..10 are the CAN nodes and match DAQ-WIRING's "CAN node N" (1 and 4 are retired). The
+cockpit (0x0B) is the only node off the bus; it never transmits on CAN.
 
 <!-- lbrgen:nodes -->
 | Id | Node | Board | Link | What it does |
 | --- | --- | --- | --- | --- |
-| 0x01 | `imu` | ESP32-C5 | CAN | IMU Controller: the chassis IMU |
-| 0x02 | `powertrain` | ESP32 | CAN | Powertrain Controller: fuel level, engine speed, CVT speed |
-| 0x03 | `driver_input` | ESP32 | CAN | Driver Input Controller: brake pedal, gas pedal, steering angle |
-| 0x04 | `temperature` | ESP32 | CAN | Temperature Controller: four brake temperatures, CVT temperature |
-| 0x05 | `stress` | ESP32 | CAN | Stress Controller: stress sensors 1..8 |
-| 0x06 | `central` | ESP32-C5 | CAN, pit/cockpit WiFi access point, LoRa, USB, BLE | Central Controller: logger, time master, LoRa, GPS, cockpit link |
-| 0x07 | `corner_fl` | Mini ESP32-C5 | CAN (own battery) | FL wheel hub: suspension IMU, own battery |
-| 0x08 | `corner_fr` | Mini ESP32-C5 | CAN (own battery) | FR wheel hub: suspension IMU, own battery |
-| 0x09 | `corner_bl` | Mini ESP32-C5 | CAN (own battery) | BL wheel hub: suspension IMU, own battery |
-| 0x0A | `corner_br` | Mini ESP32-C5 | CAN (own battery) | BR wheel hub: suspension IMU, own battery |
-| 0x0B | `cockpit` | ESP32-C5 | WiFi to the Central | Cockpit Controller: the driver's display, over WiFi |
+| 0x02 | `powertrain` | ESP32-C5-WROOM-1-N8R8 | CAN | Powertrain Controller: engine speed, CVT speed, CVT temperature, fuel flow |
+| 0x03 | `driver_input` | ESP32-C5-WROOM-1-N8R8 | CAN | Driver Input Controller (the cockpit PCB on CAN): brake pedal, gas pedal, steering angle |
+| 0x05 | `stress` | ESP32-C5-WROOM-1-N8R8 | CAN | Stress Controller: strain gauges 1..8 |
+| 0x06 | `central` | ESP32-C5-WROOM-1-N16R8 | CAN, pit/cockpit WiFi access point, LoRa, USB, BLE | Central Controller: logger, time master, chassis IMU, GPS, LoRa, cockpit link |
+| 0x07 | `corner_fl` | ESP32-C5-WROOM-1-N8R8 | CAN | FL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
+| 0x08 | `corner_fr` | ESP32-C5-WROOM-1-N8R8 | CAN | FR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
+| 0x09 | `corner_bl` | ESP32-C5-WROOM-1-N8R8 | CAN | BL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
+| 0x0A | `corner_br` | ESP32-C5-WROOM-1-N8R8 | CAN | BR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
+| 0x0B | `cockpit` | ESP32-C5-WROOM-1-N8R8 | WiFi to the Central | Cockpit Controller: the driver's display, over WiFi, own battery |
 <!-- /lbrgen:nodes -->
 
 ## Data frames
@@ -60,7 +58,7 @@ The sender of a data frame is also the node that takes its samples.
 | --- | --- | --- | ---: | ---: | --- | --- |
 | 0x100 | `DRIVER_INPUTS` | driver_input | 100 | 8 | 0: BRAKE_PEDAL i16 x 0.01 %, 2: GAS_PEDAL i16 x 0.01 %, 4: STEERING_ANGLE i16 x 0.1 deg | 6 |
 | 0x200 | `POWERTRAIN_SPEEDS` | powertrain | 100 | 8 | 0: ENGINE_RPM u16 rpm, 2: CVT_RPM u16 rpm | 6 |
-| 0x201 | `FUEL_LEVEL` | powertrain | 1 | 8 | 0: FUEL_LEVEL i16 x 0.1 % | 6 |
+| 0x202 | `FUEL_FLOW` | powertrain | 10 | 8 | 0: FUEL_FLOW u16 x 0.01 mL/min | 6 |
 | 0x300 | `IMU_FL_ACCEL` | corner_fl | 100 | 8 | 0: IMU_FL_ACCEL_X i16 x 0.01 m/s^2, 2: IMU_FL_ACCEL_Y i16 x 0.01 m/s^2, 4: IMU_FL_ACCEL_Z i16 x 0.01 m/s^2 | 6 |
 | 0x301 | `IMU_FL_GYRO` | corner_fl | 100 | 8 | 0: IMU_FL_GYRO_X i16 x 0.001 rad/s, 2: IMU_FL_GYRO_Y i16 x 0.001 rad/s, 4: IMU_FL_GYRO_Z i16 x 0.001 rad/s | 6 |
 | 0x302 | `IMU_FR_ACCEL` | corner_fr | 100 | 8 | 0: IMU_FR_ACCEL_X i16 x 0.01 m/s^2, 2: IMU_FR_ACCEL_Y i16 x 0.01 m/s^2, 4: IMU_FR_ACCEL_Z i16 x 0.01 m/s^2 | 6 |
@@ -69,17 +67,21 @@ The sender of a data frame is also the node that takes its samples.
 | 0x305 | `IMU_BL_GYRO` | corner_bl | 100 | 8 | 0: IMU_BL_GYRO_X i16 x 0.001 rad/s, 2: IMU_BL_GYRO_Y i16 x 0.001 rad/s, 4: IMU_BL_GYRO_Z i16 x 0.001 rad/s | 6 |
 | 0x306 | `IMU_BR_ACCEL` | corner_br | 100 | 8 | 0: IMU_BR_ACCEL_X i16 x 0.01 m/s^2, 2: IMU_BR_ACCEL_Y i16 x 0.01 m/s^2, 4: IMU_BR_ACCEL_Z i16 x 0.01 m/s^2 | 6 |
 | 0x307 | `IMU_BR_GYRO` | corner_br | 100 | 8 | 0: IMU_BR_GYRO_X i16 x 0.001 rad/s, 2: IMU_BR_GYRO_Y i16 x 0.001 rad/s, 4: IMU_BR_GYRO_Z i16 x 0.001 rad/s | 6 |
-| 0x308 | `IMU_CH_ACCEL` | imu | 100 | 8 | 0: IMU_CH_ACCEL_X i16 x 0.01 m/s^2, 2: IMU_CH_ACCEL_Y i16 x 0.01 m/s^2, 4: IMU_CH_ACCEL_Z i16 x 0.01 m/s^2 | 6 |
-| 0x309 | `IMU_CH_GYRO` | imu | 100 | 8 | 0: IMU_CH_GYRO_X i16 x 0.001 rad/s, 2: IMU_CH_GYRO_Y i16 x 0.001 rad/s, 4: IMU_CH_GYRO_Z i16 x 0.001 rad/s | 6 |
-| 0x30A | `CORNER_FL_BATTERY` | corner_fl | 1 | 8 | 0: CORNER_FL_BATTERY u8 % | 6 |
-| 0x30B | `CORNER_FR_BATTERY` | corner_fr | 1 | 8 | 0: CORNER_FR_BATTERY u8 % | 6 |
-| 0x30C | `CORNER_BL_BATTERY` | corner_bl | 1 | 8 | 0: CORNER_BL_BATTERY u8 % | 6 |
-| 0x30D | `CORNER_BR_BATTERY` | corner_br | 1 | 8 | 0: CORNER_BR_BATTERY u8 % | 6 |
+| 0x308 | `IMU_CH_ACCEL` | central | 100 | 8 | 0: IMU_CH_ACCEL_X i16 x 0.01 m/s^2, 2: IMU_CH_ACCEL_Y i16 x 0.01 m/s^2, 4: IMU_CH_ACCEL_Z i16 x 0.01 m/s^2 | 6 |
+| 0x309 | `IMU_CH_GYRO` | central | 100 | 8 | 0: IMU_CH_GYRO_X i16 x 0.001 rad/s, 2: IMU_CH_GYRO_Y i16 x 0.001 rad/s, 4: IMU_CH_GYRO_Z i16 x 0.001 rad/s | 6 |
+| 0x30E | `CHASSIS_ORIENTATION` | central | 100 | 8 | 0: CHASSIS_QUAT_W i16 x 6.10352e-05, 2: CHASSIS_QUAT_X i16 x 6.10352e-05, 4: CHASSIS_QUAT_Y i16 x 6.10352e-05, 6: CHASSIS_QUAT_Z i16 x 6.10352e-05 | - |
+| 0x310 | `WHEEL_FL` | corner_fl | 100 | 8 | 0: WHEEL_SPEED_FL u16 rpm, 2: SHOCK_POS_FL i16 x 0.0001 m | 6 |
+| 0x311 | `WHEEL_FR` | corner_fr | 100 | 8 | 0: WHEEL_SPEED_FR u16 rpm, 2: SHOCK_POS_FR i16 x 0.0001 m | 6 |
+| 0x312 | `WHEEL_BL` | corner_bl | 100 | 8 | 0: WHEEL_SPEED_BL u16 rpm, 2: SHOCK_POS_BL i16 x 0.0001 m | 6 |
+| 0x313 | `WHEEL_BR` | corner_br | 100 | 8 | 0: WHEEL_SPEED_BR u16 rpm, 2: SHOCK_POS_BR i16 x 0.0001 m | 6 |
 | 0x400 | `STRESS_1_3` | stress | 100 | 8 | 0: STRESS_1 i16 ue, 2: STRESS_2 i16 ue, 4: STRESS_3 i16 ue | 6 |
 | 0x401 | `STRESS_4_6` | stress | 100 | 8 | 0: STRESS_4 i16 ue, 2: STRESS_5 i16 ue, 4: STRESS_6 i16 ue | 6 |
 | 0x402 | `STRESS_7_8` | stress | 100 | 8 | 0: STRESS_7 i16 ue, 2: STRESS_8 i16 ue | 6 |
-| 0x500 | `BRAKE_TEMPS` | temperature | 10 | 8 | 0: TEMP_BRAKE_FL i16 x 0.1 degC, 2: TEMP_BRAKE_FR i16 x 0.1 degC, 4: TEMP_BRAKE_BL i16 x 0.1 degC, 6: TEMP_BRAKE_BR i16 x 0.1 degC | - |
-| 0x501 | `CVT_TEMP` | temperature | 10 | 8 | 0: TEMP_CVT i16 x 0.1 degC | 6 |
+| 0x502 | `CVT_TEMP` | powertrain | 10 | 8 | 0: TEMP_CVT i16 x 0.1 degC | 6 |
+| 0x503 | `BRAKE_TEMP_FL` | corner_fl | 10 | 8 | 0: TEMP_BRAKE_FL i16 x 0.1 degC | 6 |
+| 0x504 | `BRAKE_TEMP_FR` | corner_fr | 10 | 8 | 0: TEMP_BRAKE_FR i16 x 0.1 degC | 6 |
+| 0x505 | `BRAKE_TEMP_BL` | corner_bl | 10 | 8 | 0: TEMP_BRAKE_BL i16 x 0.1 degC | 6 |
+| 0x506 | `BRAKE_TEMP_BR` | corner_br | 10 | 8 | 0: TEMP_BRAKE_BR i16 x 0.1 degC | 6 |
 | 0x600 | `GPS_POSITION` | central | 10 | 8 | 0: GPS_LATITUDE i32 deg*1e-7, 4: GPS_LONGITUDE i32 deg*1e-7 | - |
 | 0x601 | `GPS_MOTION` | central | 10 | 8 | 0: GPS_SPEED u16 x 0.01 m/s, 2: GPS_COURSE u16 x 0.01 deg, 4: GPS_ALTITUDE i16 x 0.1 m | 6 |
 | 0x602 | `GPS_STATUS` | central | 10 | 8 | 0: GPS_UTC u32 unix_s, 4: GPS_FIX u8, 5: GPS_SATELLITES u8 count, 6: GPS_HDOP u16 x 0.01 | - |
@@ -118,11 +120,12 @@ point. The frame's counter is k mod 65536.
 - **Frames with a counter:** the receiver takes the k nearest its own receive time with those low
   16 bits (`lbr_can_grid_index`); the sample time is k x period, exact while delivery takes under
   32768 periods (5.5 minutes at 100 Hz). Gaps in k are lost samples.
-- **Frames without a counter** (only frames whose fields fill all 8 bytes: brake temperatures and
-  GPS position/status, all 10 Hz): stamped at the last grid point at or before reception, which
-  holds while the frame is delivered within one period (100 ms). Their seq is inferred
-  (`seq_inferred`) and per-sample gaps cannot be detected; losses show in the sender's heartbeat
-  counters. Every other frame carries a counter (protocol v5; the decision is in DAQ-WIRING.md).
+- **Frames without a counter** (only frames whose fields fill all 8 bytes: the chassis orientation
+  quaternion at 100 Hz, GPS position/status at 10 Hz): stamped at the last grid point at or before
+  reception, which holds while the frame is delivered within one period (10 ms / 100 ms). Their
+  seq is inferred (`seq_inferred`) and per-sample gaps cannot be detected; losses show in the
+  sender's heartbeat counters. Every other frame carries a counter (protocol v5; the decision is
+  in DAQ-WIRING.md).
 
 ### Synced or not
 
@@ -214,30 +217,38 @@ is **135 bits**. The load is fixed by the frame table: a node can only send its 
 rates, which `lbr_node_config_validate` enforces at boot. The host tests check the whole bus
 against a **system ceiling of 50 %** (DAQ-WIRING.md).
 
-At **500 kbit/s** (from `test_plans`):
+The bus runs classic CAN at **1 Mbit/s** (`CONFIG_LBR_CAN_BITRATE`, protocol v6). The 2027 layout
+adds wheel speed and shock travel at 100 Hz on every hub, which would be about 60 % of 500 kbit/s,
+over the ceiling. From `test_plans`:
 
-| Node | Load | Share |
+| Node | Load | Share of 1 Mbit/s |
 | --- | ---: | ---: |
-| `imu` | 28.7 kbit/s | 5.7 % |
-| `powertrain` | 15.3 kbit/s | 3.1 % |
-| `driver_input` | 15.2 kbit/s | 3.0 % |
-| `temperature` | 3.8 kbit/s | 0.8 % |
-| `stress` | 28.7 kbit/s | 5.7 % |
-| `central` (incl. time sync) | 8.5 kbit/s | 1.7 % |
-| `corner_fl` .. `corner_br` | 28.7 kbit/s each | 5.7 % each |
-| **total** | **215.0 kbit/s** | **43.0 %** |
+| `powertrain` | 17.9 kbit/s | 1.8 % |
+| `driver_input` | 15.2 kbit/s | 1.5 % |
+| `stress` | 42.2 kbit/s | 4.2 % |
+| `central` (incl. time sync) | 49.1 kbit/s | 4.9 % |
+| `corner_fl` .. `corner_br` | 43.5 kbit/s each | 4.4 % each |
+| **total** | **298.5 kbit/s** | **29.9 %** |
 
-The simulator measures about 38 % with real bit stuffing. If the bus gets tight: lower rates in
-the table, move to 1 Mbit/s (DAQ-WIRING.md), or CAN FD (needs CAN-FD-capable controllers).
+The simulator measures about 26 % with real bit stuffing. If the bus gets tight: lower rates in
+the table, or CAN FD. Every node is an ESP32-C5 now, whose TWAI controllers support CAN FD
+(ESP-IDF `SOC_TWAI_FD_SUPPORTED`), and the MCP2562FD transceivers are FD-capable, but LBRLib
+sends classic frames only: FD would be a protocol change.
+
+Retired ids (a log may hold them; `[retired]` in `car/catalog.toml` keeps them from being
+reused): nodes 1 (`imu`) and 4 (`temperature`); frames 0x201 (`FUEL_LEVEL`), 0x30A..0x30D (wheel
+hub batteries), 0x500 (`BRAKE_TEMPS`), 0x501 (`CVT_TEMP` from `temperature`); signals 0x0202
+(`FUEL_LEVEL`) and 0x0320..0x0323 (`CORNER_*_BATTERY`). Their event, heartbeat, and health ids
+(0x021, 0x024, 0x701, 0x704, ...) stay unused.
 
 Every node's TX queue is 64 frames (`CONFIG_LBR_CAN_TX_QUEUE_LEN`): the worst-case burst (every
 slot, the heartbeat, and its 12 health pages due at once) is about 20 frames.
 
 ## To confirm with hardware (#15)
 
-- [ ] bit rate (500 kbit/s) and sample point against harness length and stubs
-- [ ] bus routing with the four wheel hub nodes (daisy chain through the hubs, or short drops),
-      the two physical ends, and 120 ohm termination at those ends only
+- [ ] bit rate (1 Mbit/s) and sample point against harness length and the daisy chain
+- [ ] the chain FL hub (end) - driver_input - FR hub - central - stress - powertrain - BL hub -
+      BR hub (end) with the termination jumper closed on the two end boards only
 - [ ] the harness to each wheel hub across the suspension travel (strain relief, connector,
       flex-rated cable)
 - [ ] transceiver part and its standby/silent pin handling

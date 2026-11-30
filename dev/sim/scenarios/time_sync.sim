@@ -1,6 +1,6 @@
 # Clock discipline over CAN at the edge of the crystal spec, and a Central
 # reboot starting a new timeline (epoch).
-at 0.0  drift imu 400
+at 0.0  drift powertrain 400
 at 0.0  drift stress 250
 at 0.0  drift corner_fr -400
 at 0.0  drift cockpit 300

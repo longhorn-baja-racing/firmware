@@ -8,9 +8,9 @@ at 5.0  expect all state == RUN
 at 5.0  expect central state == RUN
 at 10.0 expect can sync_err_us < 50
 at 10.0 expect corners sync_err_us < 50
-# DAQ-WIRING.md targets under 50 % at 500 kbit/s.
+# DAQ-WIRING.md targets under 50 %; the 2027 layout plans about 30 % at 1 Mbit/s.
 at 10.0 expect bus load < 50
-at 10.0 expect bus load > 30
+at 10.0 expect bus load > 20
 at 10.0 expect can tx_dropped == 0
 at 10.0 expect can overflow == 0
 at 10.0 expect cockpit link == 1
@@ -26,6 +26,12 @@ at 10.0 expect COCKPIT_BATTERY valid == 1
 at 10.0 expect IMU_FL_ACCEL_Z valid == 1
 at 10.0 expect IMU_BR_GYRO_Z valid == 1
 at 10.0 expect IMU_CH_ACCEL_X valid == 1
+at 10.0 expect CHASSIS_QUAT_W valid == 1
+at 10.0 expect WHEEL_SPEED_FL valid == 1
+at 10.0 expect SHOCK_POS_BR valid == 1
+at 10.0 expect TEMP_BRAKE_BL valid == 1
+at 10.0 expect TEMP_CVT valid == 1
+at 10.0 expect FUEL_FLOW value > 5
 at 10.0 expect log intact == 1
 at 10.0 expect log frames > 13000
 end 10.0

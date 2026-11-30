@@ -15,7 +15,7 @@ endforeach()
 # Replay (lbr_replay): the car logic re-run on each scenario's Central log reproduces
 # every recorded output bit for bit. (In sd_card only the first file starts at boot;
 # the ones opened after the card comes back start mid-session.)
-foreach(name IN ITEMS nominal car_logic can_faults node_missing batteries sensor_faults time_sync
+foreach(name IN ITEMS nominal car_logic can_faults node_missing wheel_hubs sensor_faults time_sync
                       wifi sd_card)
     add_test(NAME replay_${name}
              COMMAND lbr_replay "${CMAKE_CURRENT_BINARY_DIR}/runs/${name}/00000001.lbrlog" --check)

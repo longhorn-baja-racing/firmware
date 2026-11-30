@@ -15,8 +15,8 @@
  * and, for a slot read by a part driver (lbr/driver.h):
  *
  *     static bmi270_t chassis = {.addr = 0x68};
- *     static void init(lbr_node *n) { lbr_bind(n, IMU_SLOT_CHASSIS, &bmi270, &chassis); }
- *     LBR_NODE_MAIN(&lbr_plan_imu, .init = init);
+ *     static void init(lbr_node *n) { lbr_bind(n, STRESS_SLOT_STRESS, &ads131m08, &adc); }
+ *     LBR_NODE_MAIN(&lbr_plan_stress, .init = init);
  *
  * LBR_NODE_MAIN defines app_main: it builds the configuration from the plan,
  * binds every slot the catalog marks input = "io" from menuconfig

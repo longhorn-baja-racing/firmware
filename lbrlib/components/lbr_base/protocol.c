@@ -63,13 +63,21 @@ size_t lbr_signal_index(lbr_signal_id_t id)
 const char *lbr_unit_name(lbr_unit_t unit)
 {
     static const char *const names[LBR_UNIT_COUNT_] = {
-        [LBR_UNIT_NONE] = "",           [LBR_UNIT_M_PER_S2] = "m/s^2",
-        [LBR_UNIT_RAD_PER_S] = "rad/s", [LBR_UNIT_DEG_C] = "degC",
-        [LBR_UNIT_RPM] = "rpm",         [LBR_UNIT_M_PER_S] = "m/s",
-        [LBR_UNIT_PERCENT] = "%",       [LBR_UNIT_DEG_E7] = "deg*1e-7",
-        [LBR_UNIT_METER] = "m",         [LBR_UNIT_DEGREE] = "deg",
-        [LBR_UNIT_COUNT] = "count",     [LBR_UNIT_MICROSTRAIN] = "ue",
-        [LBR_UNIT_UNIX_S] = "unix_s",   [LBR_UNIT_BITMASK] = "bitmask",
+        [LBR_UNIT_NONE]        = "",
+        [LBR_UNIT_M_PER_S2]    = "m/s^2",
+        [LBR_UNIT_RAD_PER_S]   = "rad/s",
+        [LBR_UNIT_DEG_C]       = "degC",
+        [LBR_UNIT_RPM]         = "rpm",
+        [LBR_UNIT_M_PER_S]     = "m/s",
+        [LBR_UNIT_PERCENT]     = "%",
+        [LBR_UNIT_DEG_E7]      = "deg*1e-7",
+        [LBR_UNIT_METER]       = "m",
+        [LBR_UNIT_DEGREE]      = "deg",
+        [LBR_UNIT_COUNT]       = "count",
+        [LBR_UNIT_MICROSTRAIN] = "ue",
+        [LBR_UNIT_UNIX_S]      = "unix_s",
+        [LBR_UNIT_BITMASK]     = "bitmask",
+        [LBR_UNIT_ML_PER_MIN]  = "mL/min",
     };
     return ((unsigned)unit < LBR_UNIT_COUNT_) ? names[unit] : "?";
 }

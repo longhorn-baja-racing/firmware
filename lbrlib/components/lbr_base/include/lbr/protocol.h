@@ -13,7 +13,7 @@
  */
 
 /* Bump on any incompatible change; must match the dashboard app. */
-#define LBR_PROTOCOL_VERSION 5u
+#define LBR_PROTOCOL_VERSION 6u
 
 /* Value representation. The catalog fixes the type of every known signal;
  * LBR_VAL_RAW is only produced by a decoder that does not know the signal. */
@@ -44,6 +44,7 @@ typedef enum {
     LBR_UNIT_MICROSTRAIN,
     LBR_UNIT_UNIX_S,
     LBR_UNIT_BITMASK,
+    LBR_UNIT_ML_PER_MIN,
     LBR_UNIT_COUNT_
 } lbr_unit_t;
 

@@ -71,8 +71,8 @@ const lbr_driver bmi270 = {
 and in the node's `init()`:
 
 ```c
-static bmi270_t chassis_imu = {.i2c_port = 0, .addr = 0x68};
-lbr_bind(n, IMU_SLOT_CHASSIS, &bmi270, &chassis_imu);
+static bmi270_t hub_imu = {.i2c_port = 0, .addr = 0x68};
+lbr_bind(n, CORNER_SLOT_IMU, &bmi270, &hub_imu);
 ```
 
 ### The contract

@@ -753,10 +753,10 @@ static void test_gw_node_lost_and_lora(void)
 {
     static gw_rig_t r;
     gw_rig_init(&r);
-    lbr_health_record_t nh = {.node_id = LBR_NODE_TEMPERATURE, .state = LBR_NODE_RUN};
+    lbr_health_record_t nh = {.node_id = LBR_NODE_POWERTRAIN, .state = LBR_NODE_RUN};
     r.core.links.cockpit   = NULL; /* no cockpit in this test */
     lbr_can_frame_t f;
-    lbr_can_encode_health_page(LBR_NODE_TEMPERATURE, &nh, 0, &f);
+    lbr_can_encode_health_page(LBR_NODE_POWERTRAIN, &nh, 0, &f);
     lbr_gw_core_on_rx(&r.core, &f, r.fake.mono);
 
     lbr_gw_core_lora_tick(&r.core);
