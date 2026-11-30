@@ -16,7 +16,7 @@ carrying an ESP32-C5-WROOM-1 module.
 
 ## 2. Link types
 
-- **Wired sensor link:** every sensor is wired directly to its controller, with the interface its manufacturer recommends (listed per node in section 4). Pin assignments are **TBD** until the schematics are done.
+- **Wired sensor link:** every sensor is wired directly to its controller, with the interface its manufacturer recommends (listed per node in section 4). Pin assignments are **TBD** until the schematics are done; a proposed assignment for every board is in [`docs/gpio-plan.md`](docs/gpio-plan.md).
 - **CAN:** backbone between the 8 CAN controllers, wheel hubs included.
 - **5 GHz WiFi:** Central Controller to Cockpit Controller only.
 

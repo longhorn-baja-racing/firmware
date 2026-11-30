@@ -46,12 +46,17 @@ test, simulate, or flash, see [Getting started](#getting-started).
   and switch sensors and any NMEA GPS need no driver code: they are wired and calibrated from
   menuconfig ([`docs/sensors.md`](docs/sensors.md)).
 - **Car logic** (`car/logic/`): the Central's tasks (CVT ratio, brake and CVT overheat alarms,
-  vehicle speed), logged next to the raw data ([`lbrlib/docs/logic.md`](lbrlib/docs/logic.md)).
+  vehicle speed, fuel used), logged next to the raw data ([`lbrlib/docs/logic.md`](lbrlib/docs/logic.md)).
+  The fuel used is kept across restarts of the Central: **at every refuel send `LOGIC RESET fuel`**
+  (`python3 dev/tools/lbr_decode.py serial <port> --cmd "LOGIC RESET fuel"`, or `POST /logic` with
+  body `RESET fuel` over WiFi) so it counts from the full tank.
 - **CI** runs host tests (gcc + clang), formatting, static analysis, the golden-fixture
   replay, and builds every node twice (shipped config and a link-coverage overlay).
 
-Open, by design: part-specific drivers (IMU, strain amplifier, thermocouples; #10), per-node GPIO and CAN bus
-parameters (#15), and agreeing the canonical spec location with the dashboard app (#14). All
+Open: hardware bring-up of the part drivers (written and host-tested, never run on a board), the
+cockpit display, button, and LED firmware, final per-node GPIO from the schematics (#15; proposed
+in [`docs/gpio-plan.md`](docs/gpio-plan.md)), and agreeing the canonical spec location with the
+dashboard app (#14). All
 pins default to `-1` in Kconfig and the firmware refuses to drive an unset pin.
 
 ## 2026 goals
