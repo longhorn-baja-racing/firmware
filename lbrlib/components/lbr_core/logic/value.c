@@ -170,6 +170,52 @@ lbr_bool lbr_below(bool *state, lbr_f32 x, float on, float off)
     return alarm(state, x, x.v<on, x.v> off);
 }
 
+lbr_f32 lbr_max_valid(const lbr_f32 *xs, size_t n, lbr_status *missing)
+{
+    lbr_status first_missing = LBR_OK;
+    bool       have          = false;
+    float      best          = 0.0f;
+    uint32_t   age           = 0;
+    for (size_t i = 0; i < n; i++) {
+        lbr_status st = checked(xs[i]);
+        if (st != LBR_OK) {
+            if (first_missing == LBR_OK) {
+                first_missing = st;
+            }
+            continue;
+        }
+        if (!have || xs[i].v > best) {
+            best = xs[i].v;
+        }
+        have = true;
+        age  = older(age, xs[i].age_ms);
+    }
+    if (missing != nullptr) {
+        *missing = first_missing;
+    }
+    if (!have) {
+        return lbr_f32_missing(first_missing);
+    }
+    return (lbr_f32){.v = best, .st = LBR_OK, .age_ms = age};
+}
+
+lbr_bool lbr_above_any(bool *state, const lbr_f32 *xs, size_t n, float on, float off)
+{
+    lbr_status missing = LBR_OK;
+    lbr_f32    top     = lbr_max_valid(xs, n, &missing);
+    if (!lbr_ok(top) || missing == LBR_OK) {
+        return lbr_above(state, top, on, off); /* none, or all, available */
+    }
+    bool     trial = *state;
+    lbr_bool r     = lbr_above(&trial, top, on, off);
+    if (r.v) {
+        *state = true; /* an available input is hot: that settles it */
+        return r;
+    }
+    /* Off as far as the available inputs go, but a missing one could be hot. */
+    return (lbr_bool){.v = *state, .st = missing, .age_ms = top.age_ms};
+}
+
 static uint32_t older_b(lbr_bool a, lbr_bool b)
 {
     return older(a.age_ms, b.age_ms);

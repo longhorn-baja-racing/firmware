@@ -120,8 +120,60 @@ static void test_hysteresis_and_lowpass(void)
     CHECK(lbr_lowpass(&f, lbr_f32_of(40.0f), 0.5f).v == 40.0f); /* restarted, not blended */
 }
 
+/* Several sensors of one kind: one dead sensor never hides a hot one. */
+static void test_any_of_several(void)
+{
+    lbr_status missing = LBR_UNSPECIFIED;
+    lbr_f32    all[4]  = {aged(200.0f, 5), aged(400.0f, 9), aged(150.0f, 1), aged(180.0f, 2)};
+    lbr_f32    m       = lbr_max_valid(all, 4, &missing);
+    CHECK(lbr_ok(m) && m.v == 400.0f && m.age_ms == 9);
+    CHECK_EQ_U(missing, LBR_OK);
+
+    lbr_f32 one_dead[4] = {lbr_f32_missing(LBR_SENSOR_FAULT), aged(400.0f, 3), aged(150.0f, 1),
+                           lbr_f32_missing(LBR_NODE_LOST)};
+    m                   = lbr_max_valid(one_dead, 4, &missing);
+    CHECK(lbr_ok(m) && m.v == 400.0f); /* a lower bound, but known */
+    CHECK_EQ_U(missing, LBR_SENSOR_FAULT);
+
+    lbr_f32 nan_in[2] = {lbr_f32_of(NAN), lbr_f32_of(-5.0f)};
+    m                 = lbr_max_valid(nan_in, 2, &missing);
+    CHECK(lbr_ok(m) && m.v == -5.0f); /* a NaN is skipped like a missing value, and said */
+    CHECK_EQ_U(missing, LBR_BAD_MATH);
+
+    lbr_f32 none[2] = {lbr_f32_missing(LBR_NODE_LOST), lbr_f32_missing(LBR_STALE)};
+    m               = lbr_max_valid(none, 2, nullptr);
+    CHECK_EQ_U(m.st, LBR_NODE_LOST);
+    CHECK_EQ_U(lbr_max_valid(none, 0, nullptr).st, LBR_UNSPECIFIED);
+
+    /* The alarm: on from a valid hot input whatever the others do. */
+    bool     hot = false;
+    lbr_bool a   = lbr_above_any(&hot, one_dead, 4, 300.0f, 270.0f);
+    CHECK(lbr_ok(a) && a.v && hot);
+    /* Still on above "off", with a sensor missing. */
+    lbr_f32 warm[2] = {lbr_f32_missing(LBR_SENSOR_FAULT), lbr_f32_of(280.0f)};
+    a               = lbr_above_any(&hot, warm, 2, 300.0f, 270.0f);
+    CHECK(lbr_ok(a) && a.v);
+    /* Below "off" with one missing: unknown (the missing one may be hot), state kept. */
+    lbr_f32 cool[2] = {lbr_f32_missing(LBR_SENSOR_FAULT), lbr_f32_of(100.0f)};
+    a               = lbr_above_any(&hot, cool, 2, 300.0f, 270.0f);
+    CHECK_EQ_U(a.st, LBR_SENSOR_FAULT);
+    CHECK(hot);
+    /* All back and cool: off. */
+    lbr_f32 back[2] = {lbr_f32_of(90.0f), lbr_f32_of(100.0f)};
+    a               = lbr_above_any(&hot, back, 2, 300.0f, 270.0f);
+    CHECK(lbr_ok(a) && !a.v && !hot);
+    /* Off and cool with one missing: still unknown, never "off". */
+    a = lbr_above_any(&hot, cool, 2, 300.0f, 270.0f);
+    CHECK_EQ_U(a.st, LBR_SENSOR_FAULT);
+    CHECK(!hot);
+    /* Nothing available: unknown with the first status. */
+    a = lbr_above_any(&hot, none, 2, 300.0f, 270.0f);
+    CHECK_EQ_U(a.st, LBR_NODE_LOST);
+}
+
 int main(void)
 {
+    test_any_of_several();
     test_hysteresis_and_lowpass();
     test_ok_arithmetic();
     test_unavailable_propagates();
