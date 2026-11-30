@@ -5,6 +5,8 @@ sdkconfig
 sdkconfig.old
 # per-corner configs made by dev/tools/lbr_deploy.py (one per wheel hub)
 sdkconfig.corner_*
+# per-laptop pin settings exported for a board (applied by dev/tools/lbr_deploy.py)
+sdkconfig.hardware
 managed_components/
 dependencies.lock
 

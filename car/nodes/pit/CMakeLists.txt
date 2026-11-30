@@ -6,8 +6,9 @@ cmake_minimum_required(VERSION 3.16)
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../../lbrlib/components"
                          "${CMAKE_CURRENT_LIST_DIR}/../../catalog")
 set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/../sdkconfig.common;sdkconfig.defaults")
-# Optional overlay, e.g. -DLBR_SDKCONFIG_EXTRA=dev/ci/sdkconfig.linkcheck
-if(DEFINED LBR_SDKCONFIG_EXTRA)
+# Optional overlays (";"-separated), e.g. -DLBR_SDKCONFIG_EXTRA=dev/ci/sdkconfig.linkcheck,
+# empty = none (lbr_deploy.py always sets it, so no stale value stays cached).
+if(LBR_SDKCONFIG_EXTRA)
     list(APPEND SDKCONFIG_DEFAULTS "${LBR_SDKCONFIG_EXTRA}")
 endif()
 # Build only main and what it depends on.

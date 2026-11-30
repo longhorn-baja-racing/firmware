@@ -210,6 +210,91 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.levels(ok5, "esp32c5"), set())
 
 
+class DeployChecksTest(unittest.TestCase):
+    """lbr_deploy.py's settings checks on a scratch copy of car/nodes."""
+
+    def setUp(self):
+        import lbr_deploy
+        self.d = lbr_deploy
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_nodes = lbr_deploy.NODES
+        lbr_deploy.NODES = self.tmp.name
+        for app in {v[0] for v in lbr_deploy.TARGETS.values()}:
+            os.makedirs(os.path.join(self.tmp.name, app))
+
+    def tearDown(self):
+        self.d.NODES = self.old_nodes
+        self.tmp.cleanup()
+
+    def write(self, rel, text):
+        with open(os.path.join(self.tmp.name, rel), "w") as f:
+            f.write(text)
+
+    def test_bitrate_from_kconfig(self):
+        self.assertEqual(self.d.kconfig_default("LBR_CAN_BITRATE"), 1000000)
+
+    def test_stale_bitrate_refused(self):
+        self.write("central/sdkconfig", "CONFIG_LBR_CAN_BITRATE=500000\n")
+        self.write("stress/sdkconfig", "CONFIG_LBR_CAN_BITRATE=1000000\n")
+        errors, warnings = self.d.config_problems(["central"], built=False)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("CONFIG_LBR_CAN_BITRATE=500000", errors[0])
+        self.assertIn("menuconfig central", errors[0])
+        self.assertEqual(warnings, [])
+        # Another target's stale config is a warning only.
+        errors, warnings = self.d.config_problems(["stress"], built=False)
+        self.assertEqual((len(errors), len(warnings)), (0, 1))
+        # The cockpit is not on CAN: its bit rate does not matter.
+        self.write("central/sdkconfig", "CONFIG_LBR_CAN_BITRATE=1000000\n")
+        self.write("cockpit/sdkconfig", "CONFIG_LBR_CAN_BITRATE=500000\n")
+        self.assertEqual(self.d.config_problems(["cockpit"], built=False), ([], []))
+
+    def test_built_config_wins(self):
+        # can deploys images: what they were built with is the build's record.
+        self.write("stress/sdkconfig", "CONFIG_LBR_CAN_BITRATE=1000000\n")
+        os.makedirs(os.path.join(self.tmp.name, "stress", "build", "config"))
+        self.write("stress/build/config/sdkconfig.json", '{"LBR_CAN_BITRATE": 250000}')
+        errors, _ = self.d.config_problems(["stress"], built=True)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self.d.config_problems(["stress"], built=False), ([], []))
+
+    def test_links_must_agree(self):
+        self.write("central/sdkconfig", 'CONFIG_LBR_LORA_FREQ_HZ=915000000\n'
+                   'CONFIG_LBR_WIFI_PASSWORD="secret-one"\n')
+        self.write("pit/sdkconfig", "CONFIG_LBR_LORA_FREQ_HZ=868000000\n")
+        self.write("cockpit/sdkconfig", 'CONFIG_LBR_WIFI_PASSWORD="secret-two"\n')
+        errors, _ = self.d.config_problems(["central", "pit", "cockpit"], built=False)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("LORA_FREQ_HZ 915000000 vs 868000000", errors[0])
+        self.assertNotIn("secret", errors[1])  # passwords are never printed
+        errors, warnings = self.d.config_problems(["pit"], built=False)
+        self.assertEqual((len(errors), len(warnings)), (0, 1))
+
+    def test_hardware_overlay(self):
+        self.write("stress/sdkconfig.hardware",
+                   'CONFIG_LBR_CAN_TX_GPIO=23\nCONFIG_LBR_CAN_RX_GPIO=24\n'
+                   '# CONFIG_LBR_SENSOR_SIM is not set\nCONFIG_LBR_STRESS_ZERO_UV="1,2"\n')
+        self.assertIn("-DLBR_SDKCONFIG_EXTRA=" + os.path.join(self.tmp.name, "stress",
+                                                              "sdkconfig.hardware"),
+                      self.d.idf_defines("stress"))
+        self.assertIn("-DLBR_SDKCONFIG_EXTRA=", self.d.idf_defines("powertrain"))  # cleared
+        corner = [x for x in self.d.idf_defines("corner_fr") if "EXTRA" in x][0]
+        self.assertTrue(corner.endswith("fr.defaults"))
+        self.write("stress/sdkconfig", "CONFIG_LBR_CAN_TX_GPIO=-1\nCONFIG_LBR_CAN_RX_GPIO=24\n"
+                   "CONFIG_LBR_SENSOR_SIM=y\nCONFIG_LBR_STRESS_ZERO_UV=\"\"\n")
+        errors, _ = self.d.config_problems(["stress"], built=False)
+        self.assertEqual(len(errors), 1)
+        for text in ("CONFIG_LBR_CAN_TX_GPIO: wanted 23, has -1", "--sync-hardware",
+                     "CONFIG_LBR_SENSOR_SIM: wanted not set, has y"):
+            self.assertIn(text, errors[0])
+        self.assertNotIn("CAN_RX", errors[0])
+        self.d.sync_hardware("stress")
+        self.assertEqual(self.d.config_problems(["stress"], built=False), ([], []))
+        with open(os.path.join(self.tmp.name, "stress", "sdkconfig")) as f:
+            self.assertIn('# CONFIG_LBR_SENSOR_SIM is not set\nCONFIG_LBR_STRESS_ZERO_UV="1,2"\n',
+                          f.read())
+
+
 class ParsingTest(unittest.TestCase):
     def test_stat(self):
         text = ("central DEGRADED sync sd up 120s log=00000003.lbrlog can tec2 boff1 bus 45.9%\n"

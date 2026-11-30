@@ -587,13 +587,9 @@ class Targets:
         return {"saved": True, "changed": sorted(changes), "issues": issues}
 
     def idf_argv(self, t, *action):
-        proj, build, sdk, overlay = lbr_deploy.target_paths(t)
+        proj, build, _, _ = lbr_deploy.target_paths(t)
         argv = ["python", "$IDF_PATH/tools/idf.py", "-C", proj, "-B", build]
-        if sdk:
-            argv += ["-DSDKCONFIG=" + sdk, "-DLBR_SDKCONFIG_EXTRA=" + overlay]
-        if t in lbr_deploy.BENCH:
-            argv += ["-DIDF_TARGET=" + lbr_deploy.BENCH[t][0]]
-        return argv + list(action)
+        return argv + lbr_deploy.idf_defines(t) + list(action)
 
 
 def list_ports():
