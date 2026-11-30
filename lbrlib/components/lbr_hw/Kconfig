@@ -22,9 +22,9 @@ menu "LBR CAN bus"
         help
             Shared bus bit rate; every node must use the same value. Classic
             CAN at 1 Mbit/s: the 2027 layout (wheel speed and shock travel
-            at every hub) plans about 57 % of 500 kbit/s, over the 50 %
+            at every hub) plans about 60 % of 500 kbit/s, over the 50 %
             ceiling, so the bus runs at 1 Mbit/s (DAQ-WIRING.md section 6;
-            budget in docs/can-ids.md, about 29 % planned).
+            budget in docs/can-ids.md, about 30 % planned).
 
     config LBR_CAN_RX_QUEUE_LEN
         int "RX queue length (frames)"
