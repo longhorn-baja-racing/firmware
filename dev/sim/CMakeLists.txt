@@ -7,9 +7,16 @@ lbr_apply_warnings(lbr_sim)
 file(GLOB LBR_SIM_SCENARIOS CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/scenarios/*.sim")
 foreach(scenario IN LISTS LBR_SIM_SCENARIOS)
     get_filename_component(name "${scenario}" NAME_WE)
+    # The simulator never overwrites a session log (a second run into the same
+    # dir continues the numbering), so each scenario starts from an empty dir and
+    # its first Central log is 00000001.lbrlog.
+    add_test(NAME sim_${name}_clean
+             COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/runs/${name}")
     add_test(NAME sim_${name}
              COMMAND lbr_sim --out "${CMAKE_CURRENT_BINARY_DIR}/runs/${name}" "${scenario}")
-    set_tests_properties(sim_${name} PROPERTIES FIXTURES_SETUP simlog_${name})
+    set_tests_properties(sim_${name}_clean PROPERTIES FIXTURES_SETUP simclean_${name})
+    set_tests_properties(sim_${name} PROPERTIES FIXTURES_SETUP simlog_${name}
+                                                FIXTURES_REQUIRED simclean_${name})
 endforeach()
 
 # Replay (lbr_replay): the car logic re-run on each scenario's Central log reproduces
@@ -52,3 +59,9 @@ add_test(NAME sim_set_values
          COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/tests/run_commands.sh" $<TARGET_FILE:lbr_sim>
                  "${CMAKE_CURRENT_BINARY_DIR}/runs/set_values"
                  "${CMAKE_CURRENT_LIST_DIR}/tests/set_values.txt" 6 9)
+
+# A second run into an out dir that holds a session log continues the numbering
+# instead of overwriting it.
+add_test(NAME sim_session_numbering
+         COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/tests/session_numbering.sh" $<TARGET_FILE:lbr_sim>
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/session_numbering")

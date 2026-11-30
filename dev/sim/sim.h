@@ -171,8 +171,9 @@ typedef struct {
     bool                sd_inserted;
     uint32_t            sd_fail_writes;
     FILE               *log_file;
-    char                log_name[64]; /* last session file created */
-    uint32_t            session_no;
+    char                log_name[64];    /* last session file created */
+    uint32_t            session_no;      /* last session number used */
+    bool                session_scanned; /* out dir checked for earlier runs' files */
     uint64_t            log_bytes;
     lbr_health_record_t last_health;
 
