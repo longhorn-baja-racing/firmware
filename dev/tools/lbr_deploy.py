@@ -270,22 +270,24 @@ def rel(path):
     return os.path.relpath(path, ROOT)
 
 
-def hardware_mismatches(target, values):
-    """[(name, wanted, have)] for each sdkconfig.hardware value the build lacks."""
+def hardware_mismatches(target, values, pre_build=False):
+    """[(name, wanted, have)] for each sdkconfig.hardware value the build lacks.
+    Before a build, a setting the sdkconfig does not have yet is fine: the
+    build takes it from the defaults files, sdkconfig.hardware included."""
     hw = hardware_file(target)
     if hw is None or values is None:
         return []
     out = []
     for name, want in read_config(hw).items():
         have = values.get(name)
-        if have is None and want is False:
-            continue  # an unset bool the build does not even offer
+        if have is None and (want is False or pre_build):
+            continue  # an unset bool the build does not offer, or a new setting
         if have != want:
             out.append((name, want, have))
     return out
 
 
-def config_problems(targets, built):
+def config_problems(targets, built, pre_build=False):
     """(errors, warnings) for the targets about to be built or deployed. A
     problem in another target's local config is only a warning."""
     errors, warnings = [], []
@@ -303,7 +305,7 @@ def config_problems(targets, built):
                 " it is changed. Fix: lbr_deploy.py menuconfig %s (LBR CAN bus > CAN bit rate), or"
                 " delete %s and build again (note any pins set in it first)."
                 % (t, have, rel(path), rate, rel(LBR_HW_KCONFIG), t, rel(sdkconfig_path(t)),))
-        bad = hardware_mismatches(t, values) if mine else []
+        bad = hardware_mismatches(t, values, pre_build) if mine else []
         if bad:
             errors.append(
                 "%s: %s sets values its config does not have (%s):\n%s\n  The sdkconfig wins over"
@@ -328,13 +330,14 @@ def config_problems(targets, built):
                             "CONFIG_%s %s vs %s" % (n, shown(n, va[n]), shown(n, vb[n]))
                             for n in diff), a, b))
                 both = a in targets and b in targets
-                (errors if both else warnings).append(text + ("" if both else
-                                                              " (warning: only one is in this run)"))
+                if not both:
+                    text += " (only one of them is in this run)"
+                (errors if both else warnings).append(text)
     return errors, warnings
 
 
-def check_configs(targets, args, built=False):
-    errors, warnings = config_problems(targets, built)
+def check_configs(targets, args, built=False, pre_build=False):
+    errors, warnings = config_problems(targets, built, pre_build)
     for w in warnings:
         print("\nWARNING: " + w)
     if errors and getattr(args, "allow_mismatch", False):
@@ -342,8 +345,8 @@ def check_configs(targets, args, built=False):
             print("\nWARNING (--allow-mismatch): " + e)
         return
     if errors:
-        die("\n\n".join(errors) + "\n\nNothing was flashed. To go ahead anyway (bench tests"
-            " only), rerun with --allow-mismatch.")
+        die("\n\n".join(errors) + "\n\nStopped before flashing or sending anything. To go ahead"
+            " anyway (bench tests only), rerun with --allow-mismatch.")
 
 
 def sync_hardware(target):
@@ -397,7 +400,7 @@ def build_checked(targets, args):
     for t in targets:
         if getattr(args, "sync_hardware", False):
             sync_hardware(t)
-    check_configs(targets, args)  # an existing sdkconfig: refuse before a long build
+    check_configs(targets, args, pre_build=True)  # refuse before a long build
     for t in targets:
         build(t)
     check_configs(targets, args)

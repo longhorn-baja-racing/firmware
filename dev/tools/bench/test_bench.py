@@ -288,6 +288,15 @@ class DeployChecksTest(unittest.TestCase):
                      "CONFIG_LBR_SENSOR_SIM: wanted not set, has y"):
             self.assertIn(text, errors[0])
         self.assertNotIn("CAN_RX", errors[0])
+        # A setting the sdkconfig lacks comes from the defaults at the next build: not
+        # a reason to refuse before it, only after it (then the app has no such setting).
+        self.write("stress/sdkconfig.hardware", "CONFIG_LBR_CAN_RX_GPIO=24\nCONFIG_LBR_NEW_GPIO=5\n")
+        self.assertEqual(self.d.config_problems(["stress"], False, pre_build=True), ([], []))
+        self.assertIn("CONFIG_LBR_NEW_GPIO: wanted 5, has not set",
+                      self.d.config_problems(["stress"], False)[0][0])
+        self.write("stress/sdkconfig.hardware",
+                   'CONFIG_LBR_CAN_TX_GPIO=23\nCONFIG_LBR_CAN_RX_GPIO=24\n'
+                   '# CONFIG_LBR_SENSOR_SIM is not set\nCONFIG_LBR_STRESS_ZERO_UV="1,2"\n')
         self.d.sync_hardware("stress")
         self.assertEqual(self.d.config_problems(["stress"], built=False), ([], []))
         with open(os.path.join(self.tmp.name, "stress", "sdkconfig")) as f:
