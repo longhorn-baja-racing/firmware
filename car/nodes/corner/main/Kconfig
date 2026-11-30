@@ -3,14 +3,14 @@
 
 menu "LBR corner inputs"
 
-    config LBR_IO_BATTERY
-        string "Slot 'battery' input spec"
+    config LBR_IO_WHEEL
+        string "Slot 'wheel' input spec"
         default ""
         help
-            Channels, in order: CORNER_FL_BATTERY (frame 0x30A) on
-            corner_fl; the matching channels on corner_fr, corner_bl,
-            corner_br. Typically an adc input behind a divider, calibrated
-            in percent.
+            Channels, in order: WHEEL_SPEED_FL, SHOCK_POS_FL (frame 0x310)
+            on corner_fl; the matching channels on corner_fr, corner_bl,
+            corner_br. Typically a pulse input (wheel speed hall sensor) and
+            an adc input (shock linear potentiometer).
             Empty = not fitted (or simulated with LBR_SENSOR_SIM). Otherwise one
             ';'-separated entry per channel using the on-chip inputs: '-',
             'adc ...', 'pulse ...', or 'din ...'. Syntax and examples are in

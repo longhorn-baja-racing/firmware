@@ -30,19 +30,21 @@ run; only the hardware is pretend.
 ## 3. Add a signal
 
 Say the powertrain controller gets an oil pressure sender. Open `car/catalog.toml`, find the
-powertrain's `FUEL_LEVEL` frame, and add a frame for it:
+powertrain's `FUEL_FLOW` frame, and add a frame after it:
 
 ```toml
 [[frame]]
-id = 0x202
+id = 0x203
 name = "OIL_PRESSURE"
 sender = "powertrain"
 slot = "oil"
 rate_hz = 10
 signals = [
-  { name = "OIL_PRESSURE", id = 0x0203, unit = "none", enc = "u16", scale = 0.01, desc = "Engine oil pressure, bar" },
+  { name = "OIL_PRESSURE", id = 0x0204, unit = "none", enc = "u16", scale = 0.01, desc = "Engine oil pressure, bar" },
 ]
 ```
+
+(Ids listed under `[retired]` are taken forever: lbrgen refuses them.)
 
 and give the powertrain node that slot. The sender is a plain voltage on an ADC pin, so the slot
 is read by on-chip inputs:
@@ -50,7 +52,8 @@ is read by on-chip inputs:
 ```toml
 slots = [
   { name = "speeds", input = "io", hint = "pulse inputs (pickup or hall sensor)" },
-  { name = "fuel", input = "io", hint = "an adc input (fuel sender)" },
+  { name = "cvt", hint = "an MLX90614 IR thermometer part driver" },
+  { name = "fuel", input = "io", hint = "a pulse input (fuel flow sensor)" },
   { name = "oil", input = "io", hint = "an adc input (0.5..4.5 V pressure sender)" },
 ]
 ```

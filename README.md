@@ -4,11 +4,11 @@
 
 Embedded telemetry and data-logging firmware for Longhorn Baja Racing vehicles.
 
-The 2026 architecture ([`DAQ-WIRING.md`](DAQ-WIRING.md)) is a **distributed CAN network of
-ESP32 nodes**. Ten controllers each own a different set of sensors and publish their
+The architecture ([`DAQ-WIRING.md`](DAQ-WIRING.md), 2027 layout) is a **distributed CAN network
+of ESP32-C5 nodes**. Eight controllers each own a different set of sensors and publish their
 measurements onto a shared **CAN bus**, including a wheel hub node at each corner that carries
-that corner's suspension IMU. The **Central Controller** records the authoritative log, keeps
-the shared clock, carries the GPS, and drives the live telemetry links, including the
+that corner's suspension IMU, wheel speed, shock position, and brake temperature. The **Central Controller** records the authoritative log, keeps
+the shared clock, carries the GPS and the chassis IMU, and drives the live telemetry links, including the
 **cockpit** display over WiFi. The firmware is the vehicle-side half of the telemetry system; the
 companion desktop application, the **dashboard** used in the pits to view live data and logs,
 lives in [`longhorn-baja-racing/dashboard`](https://github.com/longhorn-baja-racing/dashboard).
@@ -16,9 +16,10 @@ lives in [`longhorn-baja-racing/dashboard`](https://github.com/longhorn-baja-rac
 The recommended runtime is **C/C++ on ESP-IDF** (Espressif's official framework), using the
 ESP32's built-in **TWAI** controller for CAN with an external CAN transceiver.
 
-The 2026 vehicle carries five sensor controllers (**IMU, powertrain, driver input, temperature,
-stress**), four **corner** (wheel hub) nodes, the **Central** controller, all on CAN, and the
-**cockpit** driver display over WiFi.
+The car (2027 layout) carries three sensor controllers (**powertrain, driver input, stress**),
+four **corner** (wheel hub) nodes, and the **Central** controller (logger, with the GPS and the
+chassis IMU), all on one CAN daisy chain, plus the **cockpit** driver display over WiFi. Every
+board is a custom PCB with an ESP32-C5-WROOM-1 module.
 
 ## LBRLib
 
@@ -69,15 +70,13 @@ The firmware must:
 ## System architecture
 
 ```text
-                       chassis IMU --> [IMU Controller]
-                                                     | CAN (500 kbit/s, 11-bit ids)
-   FL/FR/BL/BR suspension IMU --> [Corner x4] -------| (wheel hubs; routing TBD)
-    fuel level, engine speed, CVT speed --> [Powertrain]
-         brake pedal, gas pedal, steering --> [Driver Input]
-              brake temps x4, CVT temp --> [Temperature]
-                      stress sensors 1-8 --> [Stress]
+   suspension IMU, wheel speed, shock,
+                   brake temp (x4) --> [Corner x4] --| CAN (1 Mbit/s, 11-bit ids, one daisy chain:
+   engine, CVT speed, CVT temp, fuel flow --> [Powertrain]   FL - driver input - FR - central -
+         brake pedal, gas pedal, steering --> [Driver Input] stress - powertrain - BL - BR)
+                     strain gauges 1-8 --> [Stress]
                                                      |
-                                       GPS --> [Central Controller]
+                          GPS, chassis IMU --> [Central Controller]
                                                  |-> authoritative microSD log (full fidelity, time-aligned)
                                                  |-> LoRa  -> pit (in-race critical subset)
                                                  |-> WiFi  -> cockpit display (own battery) and pit laptop
@@ -89,14 +88,14 @@ The firmware must:
 
 | Node | Id | Board | Signals (catalog names, rates) | Notes |
 | --- | --- | --- | --- | --- |
-| `imu` | 0x01 | ESP32-C5 | `IMU_CH_*` 100 Hz | chassis IMU |
-| `powertrain` | 0x02 | ESP32 | `ENGINE_RPM`, `CVT_RPM` 100 Hz; `FUEL_LEVEL` 1 Hz | |
-| `driver_input` | 0x03 | ESP32 | `BRAKE_PEDAL`, `GAS_PEDAL`, `STEERING_ANGLE` 100 Hz | |
-| `temperature` | 0x04 | ESP32 | `TEMP_BRAKE_FL/FR/BL/BR`, `TEMP_CVT` 10 Hz | |
-| `stress` | 0x05 | ESP32 | `STRESS_1..8` 100 Hz | |
-| `central` | 0x06 | ESP32-C5 | `GPS_*` 10 Hz; `COCKPIT_BATTERY`, `COCKPIT_LINK` 1 Hz | logger, time master, LoRa, cockpit link |
-| `corner_fl/fr/bl/br` | 0x07..0x0A | Mini ESP32-C5 | their `IMU_xx_*` 100 Hz | wheel hub, one firmware for all four |
-| `cockpit` | 0x0B | ESP32-C5 | `COCKPIT_BATTERY` (reported to the Central) | driver's display, WiFi only, own battery |
+| `powertrain` | 0x02 | C5 N8R8 | `ENGINE_RPM`, `CVT_RPM` 100 Hz; `FUEL_FLOW`, `TEMP_CVT` 10 Hz | |
+| `driver_input` | 0x03 | C5 N8R8 | `BRAKE_PEDAL`, `GAS_PEDAL`, `STEERING_ANGLE` 100 Hz | the BOM's "cockpit PCB", on CAN |
+| `stress` | 0x05 | C5 N8R8 | `STRESS_1..8` 100 Hz | ADS131M08 |
+| `central` | 0x06 | C5 N16R8 | `IMU_CH_*`, `CHASSIS_QUAT_*` 100 Hz; `GPS_*` 10 Hz; `COCKPIT_BATTERY`, `COCKPIT_LINK` 1 Hz | logger, time master, LoRa, cockpit link |
+| `corner_fl/fr/bl/br` | 0x07..0x0A | C5 N8R8 | their `IMU_xx_*`, `WHEEL_SPEED_xx`, `SHOCK_POS_xx` 100 Hz; `TEMP_BRAKE_xx` 10 Hz | wheel hub, one firmware for all four |
+| `cockpit` | 0x0B | C5 N8R8 | `COCKPIT_BATTERY` (reported to the Central) | driver's display, WiFi only, own battery |
+
+Node ids 1 (`imu`) and 4 (`temperature`) are retired (2027 layout); a log may still hold them.
 
 Nodes, signals, rates, and frames are DAQ-WIRING.md section 7, declared once in
 [`car/catalog.toml`](car/catalog.toml); `lbrlib/tools/lbrgen.py` generates the frame table and
@@ -142,9 +141,9 @@ counters rather than blocking one another indefinitely.
 CAN is the backbone. Every measurement, event, and health record travels as a schema-driven
 CAN frame; nodes are decoupled publishers/subscribers rather than point-to-point links.
 
-- Transport: ESP32 **TWAI** peripheral + an external 3.3 V CAN transceiver (e.g. SN65HVD230). Classic CAN at **500 kbit/s** (DAQ-WIRING.md: robust on a vibrating car; 1 Mbit/s only if the measured load is too high). CAN FD is a documented future option.
+- Transport: ESP32-C5 **TWAI** peripheral + an MCP2562FD transceiver (VIO at 3.3 V). Classic CAN at **1 Mbit/s** (DAQ-WIRING.md: the 2027 layout would plan about 60 % of 500 kbit/s). CAN FD (supported by the C5 and the transceivers) is a documented future option.
 - The id map is DAQ-WIRING.md section 7 with **11-bit standard ids**, lower id = higher priority. Several values are packed per frame; which signal sits where, in which encoding and scale, is a frame table exported to the shared catalog, so decoders are schema-driven ([`docs/can-ids.md`](docs/can-ids.md)).
-- The bus is **bandwidth-limited and shared**: the frame table fixes each node's load, and the host tests check the whole bus (43.0 % of 500 kbit/s planned, ceiling 50 %).
+- The bus is **bandwidth-limited and shared**: the frame table fixes each node's load, and the host tests check the whole bus (29.9 % of 1 Mbit/s planned, ceiling 50 %).
 - Bus bit rate, termination (120 ohm at the two physical ends), and topology, including how the bus reaches the four wheel hubs, are verified against the final harness before bring-up.
 
 ## Time, sequence, and freshness
@@ -178,7 +177,7 @@ logged signal. Each link occupies a distinct range/bandwidth/availability niche:
 
 The only link assumed live during a race. Long range but **very low bandwidth** (and subject
 to regional duty-cycle limits), so it carries a **prioritized, downsampled critical subset**:
-health/heartbeat, key temperatures (e.g. engine/CVT/brake), battery/fuel, and fault/alarm
+health/heartbeat, key temperatures (e.g. engine/CVT/brake), battery/fuel flow, and fault/alarm
 **events**. Packets are self-describing, sequence-numbered, and loss-tolerant; framing must let
 a receiver resynchronize after dropped or corrupted packets.
 
@@ -238,7 +237,8 @@ two codebases, or across nodes.
 
 ## Hardware and pin mapping
 
-The 2026 board set is **ESP32-based and still being finalized**. Per-node GPIO assignments must
+The board set is chosen (custom PCBs with ESP32-C5-WROOM-1 modules, DAQ-WIRING.md); the
+schematics are not done. Per-node GPIO assignments must
 come from each node's schematic and are **TBD** until the electronics team confirms them. Do not
 hard-code pin numbers or assign line semantics in code, docs, or the protocol until confirmed;
 use an explicit unconfigured/TBD placeholder if a build needs one.
@@ -281,11 +281,10 @@ car/                          # THIS CAR: the 2026 vehicle, built on lbrlib/
   nodes/                      #   one ESP-IDF app per physical node (DAQ-WIRING.md)
     sdkconfig.common          #     settings shared by every node
     partitions_ota.csv        #     two app slots (CAN updates) for every sensor node
-    central/                  #     CAN logger, time master, GPS, LoRa, cockpit link (ESP32-C5)
-    imu/                      #     chassis IMU (ESP32-C5)
-    powertrain/ driver_input/ temperature/ stress/   # sensor controllers (ESP32)
-    corner/                   #     one firmware for the four wheel hub nodes (Mini ESP32-C5)
-    cockpit/                  #     driver display over WiFi (ESP32-C5)
+    central/                  #     CAN logger, time master, GPS, chassis IMU, LoRa, cockpit link
+    powertrain/ driver_input/ stress/   # sensor controllers
+    corner/                   #     one firmware for the four wheel hub nodes
+    cockpit/                  #     driver display over WiFi (every node: ESP32-C5)
 dev/                          # DEVELOPMENT ONLY: never built into firmware
   CMakeLists.txt              #   host build: unit tests, fixtures, simulator
   sim/                        #   car simulator: real firmware logic on a simulated car + browser UI
@@ -415,9 +414,9 @@ change. The command and check reference is in [`dev/sim/README.md`](dev/sim/READ
 
 ### 4. Build and flash the firmware
 
-Each node is its own ESP-IDF project in `car/nodes/<node>` (`central`, `imu`, `powertrain`,
-`driver_input`, `temperature`, `stress`, `corner`, `cockpit`). Its chip (ESP32 or ESP32-C5)
-is set in its `sdkconfig.defaults`. With ESP-IDF exported:
+Each node is its own ESP-IDF project in `car/nodes/<node>` (`central`, `powertrain`,
+`driver_input`, `stress`, `corner`, `cockpit`). Its chip (ESP32-C5 for all of them; LBRLib also
+supports the classic ESP32) is set in its `sdkconfig.defaults`. With ESP-IDF exported:
 
 ```sh
 cd car/nodes/central
@@ -429,7 +428,7 @@ idf.py menuconfig                        # LBR menus: pins, CAN, SD, inputs, lin
 Build every node from the repository root (warnings are errors, as in CI):
 
 ```sh
-for n in central imu powertrain driver_input temperature stress corner cockpit; do
+for n in central powertrain driver_input stress corner cockpit; do
   (cd car/nodes/$n && idf.py build) || break
 done
 ```

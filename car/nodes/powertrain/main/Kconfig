@@ -8,7 +8,7 @@ menu "LBR powertrain inputs"
         default ""
         help
             Channels, in order: ENGINE_RPM, CVT_RPM (frame 0x200). Typically
-            pulse inputs (pickup or hall sensor).
+            pulse inputs (conditioned spark plug pickup, CVT hall sensor).
             Empty = not fitted (or simulated with LBR_SENSOR_SIM). Otherwise one
             ';'-separated entry per channel using the on-chip inputs: '-',
             'adc ...', 'pulse ...', or 'din ...'. Syntax and examples are in
@@ -19,8 +19,9 @@ menu "LBR powertrain inputs"
         string "Slot 'fuel' input spec"
         default ""
         help
-            Channels, in order: FUEL_LEVEL (frame 0x201). Typically an adc
-            input (fuel sender).
+            Channels, in order: FUEL_FLOW (frame 0x202). Typically a pulse
+            input (inline fuel flow sensor; scale = 60 / pulses per mL gives
+            mL/min).
             Empty = not fitted (or simulated with LBR_SENSOR_SIM). Otherwise one
             ';'-separated entry per channel using the on-chip inputs: '-',
             'adc ...', 'pulse ...', or 'din ...'. Syntax and examples are in

@@ -11,17 +11,15 @@
  * Intentionally no include guard: this file is expanded several times.
  */
 
-LBR_NODE(IMU,          0x01, "imu", "IMU Controller: the chassis IMU")
-LBR_NODE(POWERTRAIN,   0x02, "powertrain", "Powertrain Controller: fuel level, engine speed, CVT speed")
-LBR_NODE(DRIVER_INPUT, 0x03, "driver_input", "Driver Input Controller: brake pedal, gas pedal, steering angle")
-LBR_NODE(TEMPERATURE,  0x04, "temperature", "Temperature Controller: four brake temperatures, CVT temperature")
-LBR_NODE(STRESS,       0x05, "stress", "Stress Controller: stress sensors 1..8")
-LBR_NODE(CENTRAL,      0x06, "central", "Central Controller: logger, time master, LoRa, GPS, cockpit link")
-LBR_NODE(CORNER_FL,    0x07, "corner_fl", "FL wheel hub: suspension IMU, own battery")
-LBR_NODE(CORNER_FR,    0x08, "corner_fr", "FR wheel hub: suspension IMU, own battery")
-LBR_NODE(CORNER_BL,    0x09, "corner_bl", "BL wheel hub: suspension IMU, own battery")
-LBR_NODE(CORNER_BR,    0x0A, "corner_br", "BR wheel hub: suspension IMU, own battery")
-LBR_NODE(COCKPIT,      0x0B, "cockpit", "Cockpit Controller: the driver's display, over WiFi")
+LBR_NODE(POWERTRAIN,   0x02, "powertrain", "Powertrain Controller: engine speed, CVT speed, CVT temperature, fuel flow")
+LBR_NODE(DRIVER_INPUT, 0x03, "driver_input", "Driver Input Controller (the cockpit PCB on CAN): brake pedal, gas pedal, steering angle")
+LBR_NODE(STRESS,       0x05, "stress", "Stress Controller: strain gauges 1..8")
+LBR_NODE(CENTRAL,      0x06, "central", "Central Controller: logger, time master, chassis IMU, GPS, LoRa, cockpit link")
+LBR_NODE(CORNER_FL,    0x07, "corner_fl", "FL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature")
+LBR_NODE(CORNER_FR,    0x08, "corner_fr", "FR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature")
+LBR_NODE(CORNER_BL,    0x09, "corner_bl", "BL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature")
+LBR_NODE(CORNER_BR,    0x0A, "corner_br", "BR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature")
+LBR_NODE(COCKPIT,      0x0B, "cockpit", "Cockpit Controller: the driver's display, over WiFi, own battery")
 
 #ifdef LBR_NODE_ROLE
 #endif

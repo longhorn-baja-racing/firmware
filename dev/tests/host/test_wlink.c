@@ -104,7 +104,7 @@ static void test_cockpit_round_trip(void)
                         .valid  = true,
                         .v.f32  = 3600.0f};
     lbr_value_table_offer(&values, &rpm, 1000);
-    lbr_sample_t fuel = {.signal = LBR_SIG_FUEL_LEVEL, .type = LBR_VAL_F32, .valid = true};
+    lbr_sample_t fuel = {.signal = LBR_SIG_FUEL_FLOW, .type = LBR_VAL_F32, .valid = true};
     lbr_value_table_offer(&values, &fuel, 1000);
     lbr_can_frame_t hb;
     lbr_can_encode_heartbeat(LBR_NODE_STRESS, LBR_NODE_DEGRADED, LBR_HB_ERR_SENSOR, &hb);
@@ -139,13 +139,12 @@ static void test_cockpit_round_trip(void)
     CHECK_EQ_I(lbr_value_table_get(&shown, LBR_SIG_ENGINE_RPM, df.mono, &s), LBR_VALUE_OK);
     CHECK(s.v.f32 == 3600.0f);
     /* Stale at the Central: shown as NO_DATA, never as the old number. */
-    CHECK_EQ_I(lbr_value_table_get(&shown, LBR_SIG_FUEL_LEVEL, df.mono, &s), LBR_VALUE_OK);
+    CHECK_EQ_I(lbr_value_table_get(&shown, LBR_SIG_FUEL_FLOW, df.mono, &s), LBR_VALUE_OK);
     n = lbr_cockpit_link_build(&link, 1000 + 2000001, LBR_NODE_CENTRAL, &values, &nodes, pkt,
                                sizeof pkt);
     lbr_cockpit_core_on_packet(&d, pkt, n, df.mono + 10);
     lbr_cockpit_core_snapshot(&d, &shown, shown_nodes);
-    CHECK_EQ_I(lbr_value_table_get(&shown, LBR_SIG_FUEL_LEVEL, df.mono + 10, &s),
-               LBR_VALUE_INVALID);
+    CHECK_EQ_I(lbr_value_table_get(&shown, LBR_SIG_FUEL_FLOW, df.mono + 10, &s), LBR_VALUE_INVALID);
     CHECK_EQ_U(s.v.u32, LBR_UNAVAIL_NO_DATA);
     CHECK_EQ_U(shown_nodes[0].node_id, LBR_NODE_STRESS);
     CHECK_EQ_U(shown_nodes[0].state, LBR_NODE_DEGRADED);

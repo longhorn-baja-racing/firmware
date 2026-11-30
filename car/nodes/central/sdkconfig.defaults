@@ -1,6 +1,13 @@
-# central node (Central Controller, ESP32-C5, CAN node 6). Shared settings:
+# central node (Central Controller, ESP32-C5-WROOM-1-N16R8, CAN node 6). Shared settings:
 # car/nodes/sdkconfig.common. Generated sdkconfig is gitignored.
 CONFIG_IDF_TARGET="esp32c5"
+
+# PSRAM (the N16R8 module's 8 MB, quad): heap allocations above 16 KB and
+# the WiFi/lwIP buffers go there, leaving internal RAM for WiFi, BLE, and the
+# tasks (docs/hardware.md: without PSRAM WiFi + BLE exhaust it).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # Two OTA slots for WiFi updates, with rollback if a new image never
 # confirms itself healthy.

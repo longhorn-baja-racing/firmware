@@ -228,7 +228,7 @@ static lbr_sample_t mk(lbr_signal_id_t sig, uint8_t src, uint32_t seq, uint64_t 
 static size_t sample_set(lbr_sample_t *out)
 {
     size_t n       = 0;
-    out[n]         = mk(LBR_SIG_IMU_CH_ACCEL_Z, LBR_NODE_IMU, 0, 1000000);
+    out[n]         = mk(LBR_SIG_IMU_CH_ACCEL_Z, LBR_NODE_CENTRAL, 0, 1000000);
     out[n++].v.f32 = -9.80665f;
     out[n]         = mk(LBR_SIG_GPS_LATITUDE, LBR_NODE_CENTRAL, 1, 1000100);
     out[n++].v.i32 = 302849870; /* 30.2849870 N */
@@ -238,7 +238,7 @@ static size_t sample_set(lbr_sample_t *out)
     out[n++].v.b   = true;
     out[n]         = mk(LBR_SIG_GPS_FIX, LBR_NODE_CENTRAL, 3, 2000300);
     out[n++].v.u32 = 3;
-    out[n]         = mk(LBR_SIG_TEMP_CVT, LBR_NODE_TEMPERATURE, 7, 3000000);
+    out[n]         = mk(LBR_SIG_TEMP_CVT, LBR_NODE_POWERTRAIN, 7, 3000000);
     lbr_sample_set_unavailable(&out[n++], LBR_UNAVAIL_NOT_FITTED);
     out[n]         = mk(LBR_SIG_FAULT, LBR_NODE_CENTRAL, 0, 4000000);
     out[n++].v.u32 = lbr_event_value(LBR_EVT_NODE_LOST, LBR_NODE_STRESS);
@@ -288,7 +288,7 @@ static void gen_catalog(buf_t *j)
     jf(j, "\"update_ctrl\": %u, \"update_data\": %u, \"update_status_base\": %u, ",
        LBR_CAN_ID_UPDATE_CTRL, LBR_CAN_ID_UPDATE_DATA, LBR_CAN_ID_UPDATE_STATUS);
     jf(j, "\"can_node_max\": %u, ", LBR_NODE_CAN_MAX);
-    jf(j, "\"time_sync_hz\": %u, \"bitrate\": 500000},\n", LBR_TIME_SYNC_HZ);
+    jf(j, "\"time_sync_hz\": %u, \"bitrate\": 1000000},\n", LBR_TIME_SYNC_HZ);
     jf(j, "  \"encodings\": [");
     for (unsigned e = 0; e < LBR_ENC_COUNT_; e++) {
         jf(j, "%s\"%s\"", e ? ", " : "", lbr_field_enc_name((lbr_field_enc_t)e));
@@ -315,11 +315,9 @@ static void gen_catalog(buf_t *j)
     }
     jf(j, "]},\n");
     jf(j, "  \"nodes\": [\n");
-    for (unsigned id = 1; id < 0xFF; id++) {
-        const char *name = lbr_node_name((uint8_t)id);
-        if (name[0] != '?') {
-            jf(j, "%s    {\"id\": %u, \"name\": \"%s\"}", id > 1 ? ",\n" : "", id, name);
-        }
+    for (size_t i = 0; i < lbr_node_count(); i++) {
+        uint8_t id = lbr_node_id_at(i);
+        jf(j, "%s    {\"id\": %u, \"name\": \"%s\"}", i > 0 ? ",\n" : "", id, lbr_node_name(id));
     }
     jf(j, "\n  ],\n  \"units\": [");
     for (unsigned u = 0; u < LBR_UNIT_COUNT_; u++) {
@@ -452,8 +450,8 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
     lbr_can_encode_data(lbr_frame_def(0x200), v, k - 1, &f[n]);
     t[n] = k * 10000u + 600, flags[n++] = 0;
 
-    v[0] = fv(LBR_SIG_FUEL_LEVEL, 63.4f);
-    lbr_can_encode_data(lbr_frame_def(0x201), v, k / 100u, &f[n]);
+    v[0] = fv(LBR_SIG_FUEL_FLOW, 42.37f);
+    lbr_can_encode_data(lbr_frame_def(0x202), v, k / 10u, &f[n]);
     t[n] = k * 10000u + 800, flags[n++] = 0;
 
     /* Wheel hub IMU samples; the BR gyro Z did not fit its field. */
@@ -481,7 +479,19 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
     lbr_can_encode_data(lbr_frame_def(0x300), v, k - 2, &f[n]);
     t[n] = k * 10000u + 1300, flags[n++] = 0;
 
-    /* Stress (no counter, unsynced node) and temperatures. */
+    /* Wheel speed and shock position at the FR hub; the BR shock pot is open. */
+    v[0] = fv(LBR_SIG_WHEEL_SPEED_FR, 512.0f);
+    v[1] = fv(LBR_SIG_SHOCK_POS_FR, 0.0423f);
+    lbr_can_encode_data(lbr_frame_def(0x311), v, k - 1, &f[n]);
+    t[n] = k * 10000u + 1350, flags[n++] = 0;
+    v[0] = fv(LBR_SIG_WHEEL_SPEED_BR, 0.0f);
+    lbr_sample_set_unavailable(&v[1], LBR_UNAVAIL_SENSOR_FAULT);
+    v[1].signal = LBR_SIG_SHOCK_POS_BR;
+    v[1].type   = LBR_VAL_F32;
+    lbr_can_encode_data(lbr_frame_def(0x313), v, k - 1, &f[n]);
+    t[n] = k * 10000u + 1400, flags[n++] = 0;
+
+    /* Stress and temperatures. */
     v[0] = fv(LBR_SIG_STRESS_1, 412.0f);
     v[1] = fv(LBR_SIG_STRESS_2, -37.0f);
     lbr_sample_set_unavailable(&v[2], LBR_UNAVAIL_SENSOR_FAULT);
@@ -491,13 +501,22 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
     lbr_can_encode_data(lbr_frame_def(0x400), v, k, &f[n]);
     t[n] = k * 10000u + 1500, flags[n++] = 0;
     v[0] = fv(LBR_SIG_TEMP_BRAKE_FL, 212.3f);
-    v[1] = fv(LBR_SIG_TEMP_BRAKE_FR, 208.7f);
-    v[2] = fv(LBR_SIG_TEMP_BRAKE_BL, 151.0f);
-    v[3] = fv(LBR_SIG_TEMP_BRAKE_BR, -12.5f);
-    lbr_can_encode_data(lbr_frame_def(0x500), v, k / 10u, &f[n]);
+    lbr_can_encode_data(lbr_frame_def(0x503), v, k / 10u, &f[n]);
     t[n] = k * 10000u + 1700, flags[n++] = 0;
+    v[0] = fv(LBR_SIG_TEMP_BRAKE_BR, -12.5f);
+    lbr_can_encode_data(lbr_frame_def(0x506), v, k / 10u, &f[n]);
+    t[n] = k * 10000u + 1750, flags[n++] = 0;
+    v[0] = fv(LBR_SIG_TEMP_CVT, 88.4f);
+    lbr_can_encode_data(lbr_frame_def(0x502), v, k / 10u, &f[n]);
+    t[n] = k * 10000u + 1800, flags[n++] = 0;
 
-    /* Central: GPS (always synced) and the cockpit link. */
+    /* Central: chassis orientation (no counter), GPS (always synced), the cockpit link. */
+    v[0] = fv(LBR_SIG_CHASSIS_QUAT_W, 0.70710678f);
+    v[1] = fv(LBR_SIG_CHASSIS_QUAT_X, 0.0f);
+    v[2] = fv(LBR_SIG_CHASSIS_QUAT_Y, 0.0f);
+    v[3] = fv(LBR_SIG_CHASSIS_QUAT_Z, 0.70710678f);
+    lbr_can_encode_data(lbr_frame_def(0x30E), v, k, &f[n]);
+    t[n] = k * 10000u + 1900, flags[n++] = LBR_CAN_REC_FLAG_OWN_TX;
     v[0]       = uv(LBR_SIG_GPS_LATITUDE, 0);
     v[0].v.i32 = 302849870;
     v[1]       = uv(LBR_SIG_GPS_LONGITUDE, 0);
@@ -521,7 +540,7 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
     t[n] = k * 10000u + 2300, flags[n++] = LBR_CAN_REC_FLAG_OWN_TX;
 
     /* An event straddling the 24-bit wrap, time sync, a command, a health page. */
-    lbr_sample_t e = mk(LBR_SIG_FAULT, LBR_NODE_TEMPERATURE, 70, base + 400);
+    lbr_sample_t e = mk(LBR_SIG_FAULT, LBR_NODE_CORNER_BL, 70, base + 400);
     e.v.u32        = lbr_event_value(LBR_EVT_SENSOR_INIT_FAIL, 1);
     lbr_can_encode_event(&e, &f[n]);
     t[n] = base + 900, flags[n++] = 0;
@@ -552,7 +571,7 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
                            .version = LBR_UPD_VERSION};
     lbr_upd_encode_status(&us, &f[n]);
     t[n] = base + 6300, flags[n++] = 0;
-    us = (lbr_upd_status_t){.node    = LBR_NODE_IMU,
+    us = (lbr_upd_status_t){.node    = LBR_NODE_POWERTRAIN,
                             .op      = LBR_UPD_OP_INFO,
                             .result  = LBR_UPD_OK,
                             .state   = LBR_UPD_IDLE,
@@ -567,7 +586,7 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
     return n;
 }
 
-#define BUS_SET_MAX 32
+#define BUS_SET_MAX 40
 
 /* A short bus capture as the Central records it: one 22-byte record per
  * frame. */
@@ -681,7 +700,7 @@ static void gen_session_log(buf_t *bin, buf_t *j)
         .reset_reason  = LBR_RESET_BROWNOUT,
         .boot_count    = 42,
         .start_time_us = 1500000,
-        .config_text   = "node=central\nnode_id=6\ncan_bitrate=500000\n",
+        .config_text   = "node=central\nnode_id=6\ncan_bitrate=1000000\n",
     };
     lbr_log_open(&lg, &st, &session);
 

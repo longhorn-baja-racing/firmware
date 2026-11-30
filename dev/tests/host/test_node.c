@@ -7,9 +7,9 @@
 #include "lbr_test.h"
 
 static const lbr_signal_id_t k_speeds[]  = {LBR_SIG_ENGINE_RPM, LBR_SIG_CVT_RPM};
-static const lbr_signal_id_t k_fuel[]    = {LBR_SIG_FUEL_LEVEL};
-static const lbr_signal_id_t k_half[]    = {LBR_SIG_ENGINE_RPM}; /* 0x200 also needs CVT_RPM */
-static const lbr_signal_id_t k_foreign[] = {LBR_SIG_TEMP_CVT};   /* sent by temperature */
+static const lbr_signal_id_t k_fuel[]    = {LBR_SIG_FUEL_FLOW};
+static const lbr_signal_id_t k_half[]    = {LBR_SIG_ENGINE_RPM};    /* 0x200 also needs CVT_RPM */
+static const lbr_signal_id_t k_foreign[] = {LBR_SIG_TEMP_BRAKE_FL}; /* sent by corner_fl */
 
 static lbr_sensor_t s_speeds;
 static lbr_sensor_t s_other;
@@ -34,13 +34,13 @@ static void test_valid_config(void)
     char              err[128];
     CHECK_EQ_I(lbr_node_config_validate(&cfg, err, sizeof err), 0);
     lbr_sensor_unconfigured(&s_other, "fuel", k_fuel, 1);
-    acq[1]    = (lbr_acq_t){&s_other, 1};
+    acq[1]    = (lbr_acq_t){&s_other, 10};
     cfg.n_acq = 2;
     CHECK_EQ_I(lbr_node_config_validate(&cfg, err, sizeof err), 0);
     /* The load is the frame table's, whatever the slots: 0x200 at 100 Hz,
-     * 0x201 at 1 Hz (with its counter: 8 bytes), heartbeat + 12 health pages
-     * once a second. */
-    uint32_t expect = 100u * lbr_can_frame_bits_worst(8) + lbr_can_frame_bits_worst(8) +
+     * 0x202 at 10 Hz (with its counter: 8 bytes), 0x502 at 10 Hz (CVT
+     * temperature, 8 bytes), heartbeat + 12 health pages once a second. */
+    uint32_t expect = 100u * lbr_can_frame_bits_worst(8) + 20u * lbr_can_frame_bits_worst(8) +
                       lbr_can_frame_bits_worst(2) + 12u * lbr_can_frame_bits_worst(8);
     CHECK_EQ_U(lbr_node_can_load_bps(&cfg), expect);
 }
@@ -78,7 +78,7 @@ static void test_rejects(void)
     acq[1]    = (lbr_acq_t){&s_other, 10};
     cfg.n_acq = 2;
     CHECK(lbr_node_config_validate(&cfg, err, sizeof err) < 0);
-    CHECK(strstr(err, "temperature") != NULL);
+    CHECK(strstr(err, "corner_fl") != NULL);
     cfg = base_config(acq);
 
     /* Same signal from two drivers (each slot complete on its own, so only
@@ -246,10 +246,10 @@ static void test_node_table(void)
     lbr_node_table_init(&t, 3000000);
     lbr_health_record_t h = {.uptime_ms = 10, .state = LBR_NODE_RUN};
     lbr_can_frame_t     f;
-    lbr_can_encode_health_page(LBR_NODE_TEMPERATURE, &h, 0, &f);
+    lbr_can_encode_health_page(LBR_NODE_DRIVER_INPUT, &h, 0, &f);
     CHECK_EQ_I(lbr_node_table_on_frame(&t, &f, 1000), LBR_NT_FOUND);
     CHECK_EQ_I(lbr_node_table_on_frame(&t, &f, 2000), LBR_NT_NONE);
-    const lbr_node_entry_t *e = lbr_node_table_find(&t, LBR_NODE_TEMPERATURE);
+    const lbr_node_entry_t *e = lbr_node_table_find(&t, LBR_NODE_DRIVER_INPUT);
     CHECK(e != NULL && e->present && e->frames == 2);
     CHECK_EQ_U(e->health.uptime_ms, 10u);
     CHECK_EQ_U(e->pages_seen, 1u);
@@ -257,14 +257,14 @@ static void test_node_table(void)
     uint8_t lost[4];
     CHECK_EQ_U(lbr_node_table_expire(&t, 2000 + 3000000, lost, 4), 0u);
     CHECK_EQ_U(lbr_node_table_expire(&t, 2001 + 3000000, lost, 4), 1u);
-    CHECK_EQ_U(lost[0], LBR_NODE_TEMPERATURE);
+    CHECK_EQ_U(lost[0], LBR_NODE_DRIVER_INPUT);
     CHECK_EQ_U(lbr_node_table_expire(&t, 9000000, lost, 4), 0u);        /* reported once */
     CHECK_EQ_I(lbr_node_table_on_frame(&t, &f, 9500000), LBR_NT_FOUND); /* back */
 
     /* The heartbeat summary is kept. */
-    lbr_can_encode_heartbeat(LBR_NODE_TEMPERATURE, LBR_NODE_DEGRADED, LBR_HB_ERR_SENSOR, &f);
+    lbr_can_encode_heartbeat(LBR_NODE_DRIVER_INPUT, LBR_NODE_DEGRADED, LBR_HB_ERR_SENSOR, &f);
     lbr_node_table_on_frame(&t, &f, 9600000);
-    e = lbr_node_table_find(&t, LBR_NODE_TEMPERATURE);
+    e = lbr_node_table_find(&t, LBR_NODE_DRIVER_INPUT);
     CHECK(e->hb_seen && e->hb_state == LBR_NODE_DEGRADED && e->hb_flags == LBR_HB_ERR_SENSOR);
 
     /* Frames of no LBR node are not counted as a node. */
@@ -278,7 +278,7 @@ static void test_value_table(void)
     lbr_value_table_t t;
     lbr_value_table_init(&t, 1000000);
     CHECK(lbr_value_table_watch(&t, LBR_SIG_TEMP_CVT, 0));
-    CHECK(lbr_value_table_watch(&t, LBR_SIG_FUEL_LEVEL, LBR_NODE_POWERTRAIN));
+    CHECK(lbr_value_table_watch(&t, LBR_SIG_FUEL_FLOW, LBR_NODE_POWERTRAIN));
     lbr_sample_t out;
     CHECK_EQ_I(lbr_value_table_get(&t, LBR_SIG_TEMP_CVT, 0, &out), LBR_VALUE_NONE);
 
@@ -297,13 +297,12 @@ static void test_value_table(void)
     CHECK_EQ_I(lbr_value_table_get(&t, LBR_SIG_TEMP_CVT, 2000001, &out), LBR_VALUE_INVALID);
 
     /* Source filter. */
-    lbr_sample_t f = {
-        .signal = LBR_SIG_FUEL_LEVEL, .source = 9, .type = LBR_VAL_F32, .valid = true};
+    lbr_sample_t f = {.signal = LBR_SIG_FUEL_FLOW, .source = 9, .type = LBR_VAL_F32, .valid = true};
     lbr_value_table_offer(&t, &f, 10);
-    CHECK_EQ_I(lbr_value_table_get(&t, LBR_SIG_FUEL_LEVEL, 10, &out), LBR_VALUE_NONE);
+    CHECK_EQ_I(lbr_value_table_get(&t, LBR_SIG_FUEL_FLOW, 10, &out), LBR_VALUE_NONE);
     f.source = LBR_NODE_POWERTRAIN;
     lbr_value_table_offer(&t, &f, 10);
-    CHECK_EQ_I(lbr_value_table_get(&t, LBR_SIG_FUEL_LEVEL, 10, &out), LBR_VALUE_OK);
+    CHECK_EQ_I(lbr_value_table_get(&t, LBR_SIG_FUEL_FLOW, 10, &out), LBR_VALUE_OK);
 
     for (unsigned i = 2; i < LBR_VALUE_TABLE_MAX; i++) {
         CHECK(lbr_value_table_watch(&t, LBR_SIG_IMU_CH_ACCEL_X, 0));
@@ -394,8 +393,10 @@ static void test_node_table_missing(void)
     }
     CHECK_EQ_U(lbr_node_table_missing(&t, 0, 9000000u, missing, sizeof missing), 0); /* once */
 
-    CHECK(lbr_node_table_take_missing(&t, LBR_NODE_IMU));
-    CHECK(!lbr_node_table_take_missing(&t, LBR_NODE_IMU));
+    CHECK(lbr_node_table_take_missing(&t, LBR_NODE_POWERTRAIN));
+    CHECK(!lbr_node_table_take_missing(&t, LBR_NODE_POWERTRAIN));
+    CHECK(!lbr_node_table_take_missing(&t, 1)); /* retired id: never expected */
+    CHECK(!lbr_node_table_take_missing(&t, 4));
     CHECK(!lbr_node_table_take_missing(&t, LBR_NODE_STRESS));
 
     /* A small output buffer loses nothing: the rest come on the next call. */

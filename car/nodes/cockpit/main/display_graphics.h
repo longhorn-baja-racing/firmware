@@ -13,7 +13,7 @@ typedef struct {
     float    speed_mps;
     float    cvt_temp_c;
     float    brake_temp_c[COCKPIT_GRAPHICS_BRAKE_COUNT];
-    float    fuel_percent;
+    float    fuel_ml_min; /* fuel flow (FUEL_FLOW), not a tank level */
     float    stress[COCKPIT_GRAPHICS_STRESS_COUNT];
     float    stress_full_scale;
     uint16_t valid_mask;

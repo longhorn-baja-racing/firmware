@@ -147,23 +147,22 @@ svg text { font-family: system-ui, sans-serif; }
 "use strict";
 // ---------------------------------------------------------------------------
 // Layout: top-down view, front of the car at the top.
-// The CAN bus is one trunk (DAQ-WIRING.md section 5): imu at one terminated
-// end, central at the other. Each CAN node sits on the trunk at its tap (an
-// index into TRUNK); the wheel hub nodes hang off it on a drop (`stub`). The
-// cockpit reaches central over 5 GHz WiFi.
-const TRUNK = [[340, 418], [340, 470], [340, 720], [470, 720], [470, 110], [320, 110],
-               [200, 110], [200, 480], [200, 640], [200, 820], [200, 868]];
+// The CAN bus is one daisy chain through every board (DAQ-WIRING.md sections 5
+// and 6): FL hub (terminated end) - driver_input - FR hub - central - stress -
+// powertrain - BL hub - BR hub (terminated end). Each CAN node sits on the
+// chain at its tap (an index into TRUNK). The cockpit reaches central over
+// 5 GHz WiFi.
+const TRUNK = [[95, 120], [320, 110], [545, 120], [470, 300], [340, 470], [200, 640],
+               [340, 720], [95, 895], [545, 895]];
 const NODES = {
-  imu:          {x: 340, y: 470, tap: 1, label: "imu", where: "IMU controller, under the seat, CAN end 1"},
-  powertrain:   {x: 340, y: 720, tap: 2, label: "powertrain", where: "engine bay, CAN node 2"},
-  driver_input: {x: 320, y: 110, tap: 5, label: "driver_input", where: "ahead of the pedal box, CAN node 3"},
-  temperature:  {x: 200, y: 480, tap: 7, label: "temperature", where: "left side member, CAN node 4"},
-  stress:       {x: 200, y: 640, tap: 8, label: "stress", where: "frame, CAN node 5"},
-  central:      {x: 200, y: 820, tap: 9, label: "central", where: "logger, time master, LoRa, GPS; CAN end 6"},
-  corner_fl:    {x: 95,  y: 120, tap: 6, stub: true, label: "corner_fl", where: "FL wheel hub, CAN node 7"},
-  corner_fr:    {x: 545, y: 120, tap: 4, stub: true, label: "corner_fr", where: "FR wheel hub, CAN node 8"},
-  corner_bl:    {x: 95,  y: 895, tap: 9, stub: true, label: "corner_bl", where: "BL wheel hub, CAN node 9"},
-  corner_br:    {x: 545, y: 895, tap: 3, stub: true, label: "corner_br", where: "BR wheel hub, CAN node 10"},
+  corner_fl:    {x: 95,  y: 120, tap: 0, label: "corner_fl", where: "FL wheel hub, CAN node 7, chain end"},
+  driver_input: {x: 320, y: 110, tap: 1, label: "driver_input", where: "pedal box (the cockpit PCB), CAN node 3"},
+  corner_fr:    {x: 545, y: 120, tap: 2, label: "corner_fr", where: "FR wheel hub, CAN node 8"},
+  central:      {x: 340, y: 470, tap: 4, label: "central", where: "logger, time master, LoRa, GPS, chassis IMU; CAN node 6"},
+  stress:       {x: 200, y: 640, tap: 5, label: "stress", where: "frame, CAN node 5"},
+  powertrain:   {x: 340, y: 720, tap: 6, label: "powertrain", where: "engine bay, CAN node 2"},
+  corner_bl:    {x: 95,  y: 895, tap: 7, label: "corner_bl", where: "BL (RL) wheel hub, CAN node 9"},
+  corner_br:    {x: 545, y: 895, tap: 8, label: "corner_br", where: "BR (RR) wheel hub, CAN node 10, chain end"},
   cockpit:    {x: 320, y: 262, peer: "central", label: "cockpit", where: "cockpit display, own battery"},
 };
 // Sensors: position, owning node, and the signals they carry.
@@ -171,14 +170,10 @@ const SENSORS = [
   {id: "gas", x: 296, y: 178, node: "driver_input", sigs: ["GAS_PEDAL"], label: "gas pedal"},
   {id: "brake", x: 344, y: 178, node: "driver_input", sigs: ["BRAKE_PEDAL"], label: "brake pedal"},
   {id: "steer", x: 360, y: 330, node: "driver_input", sigs: ["STEERING_ANGLE"], label: "steering angle"},
-  {id: "fuel", x: 330, y: 645, node: "powertrain", sigs: ["FUEL_LEVEL"], label: "fuel level"},
+  {id: "fuel", x: 330, y: 645, node: "powertrain", sigs: ["FUEL_FLOW"], label: "fuel flow"},
   {id: "rpm_eng", x: 300, y: 778, node: "powertrain", sigs: ["ENGINE_RPM"], label: "engine speed"},
   {id: "rpm_cvt", x: 427, y: 760, node: "powertrain", sigs: ["CVT_RPM"], label: "CVT speed"},
-  {id: "t_fl", x: 150, y: 290, node: "temperature", sigs: ["TEMP_BRAKE_FL"], label: "brake temp FL"},
-  {id: "t_fr", x: 490, y: 290, node: "temperature", sigs: ["TEMP_BRAKE_FR"], label: "brake temp FR"},
-  {id: "t_bl", x: 148, y: 738, node: "temperature", sigs: ["TEMP_BRAKE_BL"], label: "brake temp BL"},
-  {id: "t_br", x: 492, y: 738, node: "temperature", sigs: ["TEMP_BRAKE_BR"], label: "brake temp BR"},
-  {id: "t_cvt", x: 427, y: 810, node: "temperature", sigs: ["TEMP_CVT"], label: "CVT temp"},
+  {id: "t_cvt", x: 427, y: 810, node: "powertrain", sigs: ["TEMP_CVT"], label: "CVT temp"},
   {id: "sg1", x: 240, y: 180, node: "stress", sigs: ["STRESS_1"], label: "stress 1"},
   {id: "sg2", x: 400, y: 180, node: "stress", sigs: ["STRESS_2"], label: "stress 2"},
   {id: "sg3", x: 230, y: 400, node: "stress", sigs: ["STRESS_3"], label: "stress 3"},
@@ -187,8 +182,9 @@ const SENSORS = [
   {id: "sg6", x: 410, y: 600, node: "stress", sigs: ["STRESS_6"], label: "stress 6"},
   {id: "sg7", x: 240, y: 895, node: "stress", sigs: ["STRESS_7"], label: "stress 7"},
   {id: "sg8", x: 400, y: 895, node: "stress", sigs: ["STRESS_8"], label: "stress 8"},
-  {id: "imu_ch", x: 295, y: 530, node: "imu", label: "chassis IMU",
-   sigs: ["IMU_CH_ACCEL_X","IMU_CH_ACCEL_Y","IMU_CH_ACCEL_Z","IMU_CH_GYRO_X","IMU_CH_GYRO_Y","IMU_CH_GYRO_Z"]},
+  {id: "imu_ch", x: 295, y: 530, node: "central", label: "chassis IMU",
+   sigs: ["IMU_CH_ACCEL_X","IMU_CH_ACCEL_Y","IMU_CH_ACCEL_Z","IMU_CH_GYRO_X","IMU_CH_GYRO_Y","IMU_CH_GYRO_Z",
+          "CHASSIS_QUAT_W","CHASSIS_QUAT_X","CHASSIS_QUAT_Y","CHASSIS_QUAT_Z"]},
   {id: "gps", x: 120, y: 575, node: "central", label: "GPS",
    sigs: ["GPS_LATITUDE","GPS_LONGITUDE","GPS_ALTITUDE","GPS_SPEED","GPS_COURSE","GPS_FIX",
           "GPS_SATELLITES","GPS_HDOP","GPS_UTC"]},
@@ -199,6 +195,10 @@ for (const c of ["FL", "FR", "BL", "BR"]) {
   const n = NODES["corner_" + c.toLowerCase()], front = c[0] === "F";
   SENSORS.push({id: "imu_" + c, x: n.x, y: front ? 235 : 795, node: "corner_" + c.toLowerCase(),
     label: "IMU " + c, sigs: ["ACCEL_X", "ACCEL_Y", "ACCEL_Z", "GYRO_X", "GYRO_Y", "GYRO_Z"].map((a) => "IMU_" + c + "_" + a)});
+  SENSORS.push({id: "wheel_" + c, x: n.x, y: front ? 290 : 740, node: "corner_" + c.toLowerCase(),
+    label: "wheel + shock " + c, sigs: ["WHEEL_SPEED_" + c, "SHOCK_POS_" + c]});
+  SENSORS.push({id: "t_" + c.toLowerCase(), x: n.x + (n.x < 320 ? 55 : -55), y: front ? 290 : 740,
+    node: "corner_" + c.toLowerCase(), label: "brake temp " + c, sigs: ["TEMP_BRAKE_" + c]});
 }
 const STATE_COLOR = {RUN: "var(--ok)", DEGRADED: "var(--warn)", FAULT: "var(--bad)", LOST: "var(--bad)",
   BADCONFIG: "var(--bad)", CONFIG_INVALID: "var(--bad)", BOOT: "var(--accent)", OFF: "var(--off)"};
@@ -318,15 +318,15 @@ for (const [name, n] of Object.entries(NODES)) {
 }
 
 // ---------------------------------------------------------------------------
-// Frames on the wire: a dot from the sender (down its drop, if it has one)
-// along the trunk to central (or from central's tap to the far, imu end for
-// its own frames). Cockpit WiFi packets run along its dashed link.
+// Frames on the wire: a dot from the sender along the chain to central (or
+// from central toward the FL end for its own frames). Cockpit WiFi packets
+// run along its dashed link.
 const dots = [];
 function pathFor(src) {
   const a = NODES[src], end = NODES.central.tap;
   if (!a || a.tap === undefined) return null;
-  if (src === "central") return TRUNK.slice(NODES.imu.tap, end + 1).reverse();
-  const trunk = TRUNK.slice(a.tap, end + 1);
+  if (src === "central") return TRUNK.slice(0, end + 1).reverse();
+  const trunk = a.tap <= end ? TRUNK.slice(a.tap, end + 1) : TRUNK.slice(end, a.tap + 1).reverse();
   return a.stub ? [[a.x, a.y], ...trunk] : trunk;
 }
 function lengthOf(pts) {
@@ -478,7 +478,7 @@ function renderSide() {
       "<div>noise</div><div>" + b.noise_permille + " permille</div></div>" +
       "<h3>Inject</h3><div class=\"btns\">" + btn("Noise off", "noise 0") + btn("1%", "noise 10") +
       btn("5%", "noise 50") + btn("20%", "noise 200", "danger") + "</div>" +
-      '<p class="help">One daisy-chained trunk, imu to central, 120 ohm at both ends. Every frame ' +
+      '<p class="help">One daisy chain, FL hub to BR hub through every board, 120 ohm at both ends, 1 Mbit/s. Every frame ' +
       "is timed bit for bit (bit stuffing included), arbitrated by identifier (priority = id &gt;&gt; 8, " +
       "lower wins), and counted in each controller's TEC/REC like the real TWAI.</p>";
   } else if (selected.kind === "sensor") {
@@ -757,9 +757,8 @@ const HELP = [
   "            bus: load errors; log: intact frames;",
   "            central: frames_logged log_dropped usb_pkts lora_pkts cockpit_pkts sync_fail;",
   "            SIGNAL: valid value age_ms reason",
-  "slots: imu chassis | powertrain speeds fuel | driver_input inputs |",
-  "       temperature brakes cvt | stress stress | central gps cockpit_status |",
-  "       corner_* imu | cockpit battery",
+  "slots: powertrain speeds cvt fuel | driver_input inputs | stress stress |",
+  "       central gps chassis cockpit_status | corner_* imu wheel brake | cockpit battery",
 ];
 const hist = []; let hpos = 0;
 $("console-in").addEventListener("keydown", (e) => {

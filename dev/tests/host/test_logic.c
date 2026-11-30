@@ -184,7 +184,7 @@ static void test_missing_and_reasons(void)
     CHECK_EQ_U(s_seen.st, LBR_NODE_MISSING);
 
     /* The node comes up and says the part is not fitted. */
-    lbr_can_frame_t hb = {.id = LBR_CAN_ID_HEARTBEAT_BASE + LBR_NODE_TEMPERATURE, .dlc = 2};
+    lbr_can_frame_t hb = {.id = LBR_CAN_ID_HEARTBEAT_BASE + LBR_NODE_POWERTRAIN, .dlc = 2};
     lbr_node_table_on_frame(&nodes, &hb, 20000u);
     lbr_sample_t s = {.signal = LBR_SIG_TEMP_CVT, .type = LBR_VAL_F32, .valid = false};
     lbr_sample_set_unavailable(&s, LBR_UNAVAIL_NOT_FITTED);

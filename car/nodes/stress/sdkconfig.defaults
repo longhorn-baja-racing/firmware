@@ -1,3 +1,3 @@
-# stress node (Stress Controller (ESP32, CAN node 5)). Shared settings: car/nodes/sdkconfig.common.
-# Generated sdkconfig is gitignored.
-CONFIG_IDF_TARGET="esp32"
+# stress node (Stress Controller, ESP32-C5-WROOM-1-N8R8, CAN node 5). Shared settings:
+# car/nodes/sdkconfig.common. Generated sdkconfig is gitignored.
+CONFIG_IDF_TARGET="esp32c5"

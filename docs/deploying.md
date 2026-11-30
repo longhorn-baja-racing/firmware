@@ -25,16 +25,14 @@ Contents:
 | Board | Target name | How it is updated | How often |
 | --- | --- | --- | --- |
 | Central Controller | `central` | USB cable to the Central | every deploy |
-| IMU Controller | `imu` | over CAN, through the Central | every deploy |
-| Powertrain Controller | `powertrain` | over CAN | every deploy |
-| Driver Input Controller | `driver_input` | over CAN | every deploy |
-| Temperature Controller | `temperature` | over CAN | every deploy |
+| Powertrain Controller | `powertrain` | over CAN, through the Central | every deploy |
+| Driver Input Controller (the cockpit PCB on CAN) | `driver_input` | over CAN | every deploy |
 | Stress Controller | `stress` | over CAN | every deploy |
 | Wheel hubs FL, FR, BL, BR | `corner_fl`, `corner_fr`, `corner_bl`, `corner_br` | over CAN | every deploy |
 | Cockpit display | `cockpit` | USB cable to the cockpit | only when its firmware changes |
 
 You plug the laptop into **one** board, the Central. The Central passes the new firmware to the
-nine CAN nodes over the bus. Two exceptions need a cable to the board itself:
+seven CAN nodes over the bus. Two exceptions need a cable to the board itself:
 
 - **The very first flash of any board**, including a replacement board (section 4).
 - **The cockpit display**, which is not on CAN. It is updated over USB only, on purpose: its WiFi
@@ -174,7 +172,7 @@ powered, not connected to CAN, or has CAN pins not set (section 3, step 5).
    python dev/tools/lbr_deploy.py build
    ```
 
-   This takes a few minutes. It must end with `Built: central, imu, powertrain, ...`. If any build
+   This takes a few minutes. It must end with `Built: central, powertrain, driver_input, ...`. If any build
    fails, stop: nothing on the car has changed.
 
 3. **Plug the laptop into the Central's USB port** and find the port (section 3, step 4). The
@@ -189,7 +187,7 @@ powered, not connected to CAN, or has CAN pins not set (section 3, step 5).
    It must end with `DONE: central now runs ...`. The Central reboots (about 5 seconds); the other
    nodes keep running and resync to it on their own.
 
-5. **Update the nine CAN nodes:**
+5. **Update the seven CAN nodes:**
 
    ```sh
    python dev/tools/lbr_deploy.py can --port /dev/ttyUSB0
@@ -209,8 +207,8 @@ powered, not connected to CAN, or has CAN pins not set (section 3, step 5).
 
    ```text
    Result:
-     imu          OK
      powertrain   OK
+     driver_input OK
      ...
    DEPLOY COMPLETE: every node runs the new firmware.
    ```

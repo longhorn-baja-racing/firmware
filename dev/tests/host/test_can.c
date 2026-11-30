@@ -19,16 +19,20 @@ static void test_sender_map(void)
     CHECK_EQ_U(lbr_can_sender(LBR_CAN_ID_COMMAND), LBR_NODE_CENTRAL);
     CHECK_EQ_U(lbr_can_sender(0x023), LBR_NODE_DRIVER_INPUT);
     CHECK_EQ_U(lbr_can_sender(0x100), LBR_NODE_DRIVER_INPUT);
-    CHECK_EQ_U(lbr_can_sender(0x201), LBR_NODE_POWERTRAIN);
+    CHECK_EQ_U(lbr_can_sender(0x202), LBR_NODE_POWERTRAIN);
+    CHECK_EQ_U(lbr_can_sender(0x201), 0u);                 /* retired (FUEL_LEVEL, v5): no sender */
     CHECK_EQ_U(lbr_can_sender(0x304), LBR_NODE_CORNER_BL); /* BL accel: its wheel hub node */
-    CHECK_EQ_U(lbr_can_sender(0x309), LBR_NODE_IMU);
+    CHECK_EQ_U(lbr_can_sender(0x309), LBR_NODE_CENTRAL);   /* chassis IMU: on the Central */
+    CHECK_EQ_U(lbr_can_sender(0x30E), LBR_NODE_CENTRAL);
+    CHECK_EQ_U(lbr_can_sender(0x312), LBR_NODE_CORNER_BL); /* BL wheel speed + shock */
     CHECK_EQ_U(lbr_can_sender(0x02A), LBR_NODE_CORNER_BR);
     CHECK_EQ_U(lbr_can_sender(0x401), LBR_NODE_STRESS);
-    CHECK_EQ_U(lbr_can_sender(0x501), LBR_NODE_TEMPERATURE);
+    CHECK_EQ_U(lbr_can_sender(0x502), LBR_NODE_POWERTRAIN); /* CVT temperature */
+    CHECK_EQ_U(lbr_can_sender(0x506), LBR_NODE_CORNER_BR);  /* BR brake temperature */
+    CHECK_EQ_U(lbr_can_sender(0x500), 0u);                  /* retired */
     CHECK_EQ_U(lbr_can_sender(0x60A), LBR_NODE_CENTRAL);
-    CHECK_EQ_U(lbr_can_sender(0x30A), LBR_NODE_CORNER_FL); /* corner batteries */
-    CHECK_EQ_U(lbr_can_sender(0x30D), LBR_NODE_CORNER_BR);
-    CHECK_EQ_U(lbr_can_sender(0x701), LBR_NODE_IMU);
+    CHECK_EQ_U(lbr_can_sender(0x30A), 0u); /* retired corner batteries */
+    CHECK_EQ_U(lbr_can_sender(0x702), LBR_NODE_POWERTRAIN);
     CHECK_EQ_U(lbr_can_sender(0x706), LBR_NODE_CENTRAL);
     CHECK_EQ_U(lbr_can_sender(0x707), LBR_NODE_CORNER_FL);
     CHECK_EQ_U(lbr_can_sender(0x70A), LBR_NODE_CORNER_BR);
@@ -39,7 +43,7 @@ static void test_sender_map(void)
     CHECK_EQ_U(lbr_can_sender(0x000), 0u);
     CHECK_EQ_U(lbr_can_sender(0x020), 0u);
     CHECK_EQ_U(lbr_can_sender(0x02B), 0u);
-    CHECK_EQ_U(lbr_can_sender(0x30E), 0u);
+    CHECK_EQ_U(lbr_can_sender(0x30F), 0u);
     CHECK_EQ_U(lbr_can_sender(0x700), 0u);
     CHECK_EQ_U(lbr_can_sender(0x70B), 0u);
     CHECK_EQ_U(lbr_can_sender(0x70F), 0u);
@@ -202,27 +206,28 @@ static void test_data_frame_roundtrip(void)
 
 static void test_no_counter_frame(void)
 {
-    const lbr_frame_def_t *d = lbr_frame_def(0x500); /* four temperatures fill all 8 bytes */
+    const lbr_frame_def_t *d = lbr_frame_def(0x30E); /* a quaternion fills all 8 bytes */
     CHECK(d != NULL && d->counter_offset == LBR_FRAME_NO_COUNTER);
     lbr_sample_t v[4] = {
-        f32_sample(LBR_SIG_TEMP_BRAKE_FL, 100.0f), f32_sample(LBR_SIG_TEMP_BRAKE_FR, -5.0f),
-        f32_sample(LBR_SIG_TEMP_BRAKE_BL, 0.0f), f32_sample(LBR_SIG_TEMP_BRAKE_BR, 3200.0f)};
+        f32_sample(LBR_SIG_CHASSIS_QUAT_W, 1.0f), f32_sample(LBR_SIG_CHASSIS_QUAT_X, -0.5f),
+        f32_sample(LBR_SIG_CHASSIS_QUAT_Y, 0.0f), f32_sample(LBR_SIG_CHASSIS_QUAT_Z, 0.25f)};
     lbr_can_frame_t f;
     CHECK_EQ_U(lbr_can_encode_data(d, v, 42, &f), 0u);
     lbr_sample_t o[4];
-    /* Stamped at the last grid point (10 Hz) at or before reception. */
+    /* Stamped at the last grid point (100 Hz) at or before reception. */
     CHECK_EQ_U(lbr_can_decode_data(&f, 4200000 + 900, true, o, 4), 4u);
     CHECK_EQ_U(o[0].t_mono_us, 4200000u);
-    CHECK_EQ_U(o[3].seq, 42u);
+    CHECK_EQ_U(o[3].seq, 420u); /* the 100 Hz grid index */
     CHECK(o[0].seq_inferred);
-    CHECK(o[3].valid && fabsf(o[3].v.f32 - 3200.0f) < 0.05f);
+    CHECK(o[0].valid && fabsf(o[0].v.f32 - 1.0f) < 0.0001f);
+    CHECK(o[3].valid && fabsf(o[3].v.f32 - 0.25f) < 0.0001f);
 }
 
 static void test_event_frame(void)
 {
     lbr_sample_t s = {
         .signal    = LBR_SIG_FAULT,
-        .source    = LBR_NODE_TEMPERATURE,
+        .source    = LBR_NODE_STRESS,
         .type      = LBR_VAL_STATUS,
         .valid     = true,
         .synced    = true,
@@ -232,11 +237,11 @@ static void test_event_frame(void)
     s.v.u32 = lbr_event_value(LBR_EVT_SENSOR_INIT_FAIL, 3);
     lbr_can_frame_t f;
     CHECK(lbr_can_encode_event(&s, &f));
-    CHECK_EQ_U(f.id, 0x024);
+    CHECK_EQ_U(f.id, 0x025);
     lbr_sample_t o;
     CHECK(lbr_can_decode_event(&f, s.t_mono_us + 5000, &o));
     CHECK_EQ_U(o.signal, LBR_SIG_FAULT);
-    CHECK_EQ_U(o.source, LBR_NODE_TEMPERATURE);
+    CHECK_EQ_U(o.source, LBR_NODE_STRESS);
     CHECK_EQ_U(o.t_mono_us, s.t_mono_us);
     CHECK_EQ_U(o.seq, 1u);
     CHECK(o.synced && o.valid);
@@ -332,7 +337,7 @@ static void test_heartbeat_and_health(void)
     CHECK_EQ_U(f.id, 0x7AB);
     CHECK_EQ_I(lbr_can_decode_health_page(&f, &o), 11);
     CHECK_EQ_U(o.node_id, LBR_NODE_CORNER_BR);
-    lbr_can_encode_heartbeat(LBR_NODE_IMU, 0, 0, &f);
+    lbr_can_encode_heartbeat(LBR_NODE_POWERTRAIN, 0, 0, &f);
     CHECK_EQ_I(lbr_can_decode_health_page(&f, &o), -1);
 }
 
@@ -377,7 +382,7 @@ static void test_bus_decoder(void)
 
     /* Events decode to one sample; foreign frames to none. */
     lbr_sample_t e = {.signal    = LBR_SIG_EVENT,
-                      .source    = LBR_NODE_IMU,
+                      .source    = LBR_NODE_POWERTRAIN,
                       .type      = LBR_VAL_STATUS,
                       .valid     = true,
                       .t_mono_us = 7};
@@ -438,7 +443,7 @@ static void test_bus_decoder_forgets_sync(void)
 
 static void test_frame_record(void)
 {
-    lbr_can_frame_t f = {.id = 0x501, .dlc = 3, .data = {1, 2, 3, 9, 9, 9, 9, 9}};
+    lbr_can_frame_t f = {.id = 0x502, .dlc = 3, .data = {1, 2, 3, 9, 9, 9, 9, 9}};
     uint8_t         buf[LBR_CAN_FRAME_REC_SIZE];
     CHECK_EQ_U(lbr_can_frame_rec_encode(777, LBR_CAN_REC_FLAG_OWN_TX, &f, buf, sizeof buf),
                LBR_CAN_FRAME_REC_SIZE);

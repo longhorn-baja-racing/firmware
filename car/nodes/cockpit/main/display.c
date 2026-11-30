@@ -62,15 +62,14 @@ static void console_render(const lbr_value_table_t *values,
     char rpm[16], speed[16], fuel[16], tcvt[16];
     fmt_value(values, LBR_SIG_ENGINE_RPM, now_us, link_up, rpm, sizeof rpm);
     fmt_value(values, LBR_SIG_GPS_SPEED, now_us, link_up, speed, sizeof speed);
-    fmt_value(values, LBR_SIG_FUEL_LEVEL, now_us, link_up, fuel, sizeof fuel);
+    fmt_value(values, LBR_SIG_FUEL_FLOW, now_us, link_up, fuel, sizeof fuel);
     fmt_value(values, LBR_SIG_TEMP_CVT, now_us, link_up, tcvt, sizeof tcvt);
-    ESP_LOGI(TAG, "rpm %s | spd %s m/s | fuel %s %% | cvt %s C", rpm, speed, fuel, tcvt);
+    ESP_LOGI(TAG, "rpm %s | spd %s m/s | fuel %s mL/min | cvt %s C", rpm, speed, fuel, tcvt);
 
-    static const lbr_signal_id_t battery_signals[] = {
-        LBR_SIG_COCKPIT_BATTERY,   LBR_SIG_CORNER_FL_BATTERY, LBR_SIG_CORNER_FR_BATTERY,
-        LBR_SIG_CORNER_BL_BATTERY, LBR_SIG_CORNER_BR_BATTERY,
-    };
-    static const char *const battery_names[] = {"cockpit", "FL", "FR", "BL", "BR"};
+    /* The cockpit is the only node on its own battery (the wheel hubs run
+     * from the CAN harness). */
+    static const lbr_signal_id_t battery_signals[] = {LBR_SIG_COCKPIT_BATTERY};
+    static const char *const     battery_names[]   = {"cockpit"};
     for (size_t i = 0; i < sizeof battery_signals / sizeof battery_signals[0]; i++) {
         char         level[16] = "--";
         float        pct       = -1.0f;

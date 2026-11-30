@@ -18,13 +18,13 @@ menu "LBR CAN bus"
 
     config LBR_CAN_BITRATE
         int "CAN bit rate (bit/s)"
-        default 500000
+        default 1000000
         help
-            Shared bus bit rate; every node must use the same value.
-            DAQ-WIRING.md starts at 500 kbit/s (robust on a vibrating, noisy
-            car) and moves to 1 Mbit/s only if the measured bus load is too
-            high. The system CAN budget in docs/can-ids.md is computed at
-            this rate (about 43 % planned, ceiling 50 %).
+            Shared bus bit rate; every node must use the same value. Classic
+            CAN at 1 Mbit/s: the 2027 layout (wheel speed and shock travel
+            at every hub) plans about 57 % of 500 kbit/s, over the 50 %
+            ceiling, so the bus runs at 1 Mbit/s (DAQ-WIRING.md section 6;
+            budget in docs/can-ids.md, about 29 % planned).
 
     config LBR_CAN_RX_QUEUE_LEN
         int "RX queue length (frames)"

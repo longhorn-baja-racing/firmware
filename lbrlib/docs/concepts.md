@@ -12,8 +12,8 @@ If you know FRC, the car maps onto it closely:
 | `Logger.recordOutput` | `LBR_OUTPUT` + `lbr_out` |
 | WPILOG files, AdvantageScope | The SD log (`.lbrlog`), the dashboard app |
 
-**Sensor nodes** (`imu`, `powertrain`, `driver_input`, `temperature`, `stress`, and the four
-`corner` hubs) are smart sensors. Each owns a few sensors, samples them on the shared clock,
+**Sensor nodes** (`powertrain`, `driver_input`, `stress`, and the four `corner` hubs) are
+smart sensors. Each owns a few sensors, samples them on the shared clock,
 and publishes typed values onto the CAN bus. They hold no car logic, and you write almost no
 code for them: a node's `main.c` only says which part is on which slot.
 

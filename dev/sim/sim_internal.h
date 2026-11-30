@@ -22,7 +22,6 @@
 #include "corner_plan.h"
 #include "cockpit_plan.h"
 #include "driver_input_plan.h"
-#include "imu_plan.h"
 #include "lbr/cobs.h"
 #include "lbr/cockpit_link.h"
 #include "lbr/nodes.h"
@@ -32,7 +31,6 @@
 #include "powertrain_plan.h"
 #include "sim.h"
 #include "stress_plan.h"
-#include "temperature_plan.h"
 
 #define GW            0 /* index of the Central in s->nodes */
 #define BOOT_TIME_US  300000u

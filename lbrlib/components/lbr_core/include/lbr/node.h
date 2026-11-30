@@ -116,7 +116,7 @@ typedef struct {
 /*
  * The sensor of slot `slot`, for binding a part driver to it:
  *
- *     lbr_sensor_bmi270(lbr_slot(n, IMU_SLOT_CHASSIS), ...);
+ *     lbr_sensor_bmi270(lbr_slot(n, CORNER_SLOT_IMU), ...);
  *
  * The driver must produce exactly the slot's signals, in order
  * (lbr_node_finish checks). Binding a slot twice, or a slot the plan does not have, returns

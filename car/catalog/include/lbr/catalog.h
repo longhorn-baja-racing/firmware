@@ -9,4 +9,4 @@
 #define LBR_NODE_LAST 0x0Bu
 
 /* Number of nodes in the catalog. */
-#define LBR_NODE_COUNT 11u
+#define LBR_NODE_COUNT 9u

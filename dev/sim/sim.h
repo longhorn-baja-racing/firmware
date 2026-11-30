@@ -223,11 +223,11 @@ typedef struct {
     double      roll_rate, pitch_rate;
     double      temp_cvt, temp_brake[4], temp_ambient;
     double      engine_rpm, cvt_rpm;
-    double      fuel_pct;
-    double      batt_cockpit;   /* percent */
-    double      batt_corner[4]; /* FL, FR, BL, BR percent */
-    double      x_m, y_m;       /* position from the start, east/north */
-    double      bump;           /* filtered terrain input */
+    double      fuel_flow;    /* mL/min to the carburetor */
+    double      wheel_rpm[4]; /* FL, FR, BL, BR */
+    double      batt_cockpit; /* percent */
+    double      x_m, y_m;     /* position from the start, east/north */
+    double      bump;         /* filtered terrain input */
 } sim_world_t;
 
 /* ------------------------------------------------------------------------ */
@@ -301,6 +301,8 @@ void sim_note(sim_t *s, const char *fmt, ...) __attribute__((format(printf, 2, 3
 int sim_node_by_id(const sim_t *s, uint8_t id);
 
 /* Virtual CAN (vbus.c) */
+/* CONFIG_LBR_CAN_BITRATE: classic CAN at 1 Mbit/s (DAQ-WIRING.md section 6). */
+#define SIM_CAN_BITRATE 1000000u
 void     vbus_init(sim_t *s, uint32_t bitrate);
 bool     vbus_send(sim_t *s, int node, const lbr_can_frame_t *f);
 void     vbus_event(sim_t *s, int kind); /* 0 = arbitrate, 1 = frame end */

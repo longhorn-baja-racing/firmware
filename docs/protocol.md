@@ -1,6 +1,6 @@
 # Protocol
 
-Protocol version **5** (`LBR_PROTOCOL_VERSION`), log format version **1**
+Protocol version **6** (`LBR_PROTOCOL_VERSION`), log format version **1**
 (`LBR_LOG_FORMAT_VERSION`).
 
 The dashboard and firmware implement **one versioned protocol/log specification**. This file is
@@ -38,10 +38,10 @@ are grouped like the CAN map, in the high byte:
 | Range | Subsystem | Node |
 | --- | --- | --- |
 | `0x01xx` | Driver inputs | `driver_input` |
-| `0x02xx` | Powertrain: engine and CVT speed, fuel | `powertrain` |
-| `0x03xx` | IMUs: four suspension (wheel hubs), chassis | `corner_fl` .. `corner_br`, `imu` |
+| `0x02xx` | Powertrain: engine and CVT speed, fuel flow | `powertrain` |
+| `0x03xx` | IMUs (four suspension, chassis), chassis orientation, wheel speed and shock travel | `corner_fl` .. `corner_br`, `central` |
 | `0x04xx` | Stress sensors | `stress` |
-| `0x05xx` | Temperatures | `temperature` |
+| `0x05xx` | Temperatures: brakes, CVT | `corner_fl` .. `corner_br`, `powertrain` |
 | `0x06xx` | GPS, cockpit link | `central` |
 | `0x07xx` | Events / faults | any CAN node |
 
@@ -311,11 +311,9 @@ section 8; `lbrlib/components/lbr_core/include/lbr/wlink.h`), one transport pack
   and a `HEALTH_LITE` per CAN node.
 - **Cockpit -> Central** (link 4, port 47802, once a second): `SAMPLE` records (`COCKPIT_BATTERY`).
   The Central puts its battery and the link state on CAN (`COCKPIT_STATUS`, 0x60A), and forwards
-  it to the cockpit display and LoRa telemetry. Each corner sends its calibrated battery percentage
-  once a second on its own CAN frame (0x30A..0x30D), is logged by the Central, and is forwarded to
-  the cockpit display and LoRa telemetry. LoRa carries each battery percentage at most once every
-  10 s. The cockpit warns below 20% and marks 10% or less critical; a remote reader can apply the
-  same thresholds to the transmitted percentages.
+  it to the cockpit display and LoRa telemetry (at most once every 10 s). The cockpit is the only
+  node on its own battery (the wheel hubs run from the CAN harness since protocol v6). It warns
+  below 20% and marks 10% or less critical; a remote reader can apply the same thresholds.
 
 The cockpit keeps no shared clock: it only shows ages. After a receive timeout, or a packet
 older than its window (the sender restarted its count), a receiver restarts its window and counts
@@ -347,6 +345,18 @@ that tracks offset and rate:
   update the dashboard app in step.
 - Every node and the cockpit report their protocol version and catalog hash; a mismatch is a
   configuration error to surface, not to guess around.
+
+## Version history
+
+- **6** (2026-11): the 2027 electronics layout. Nodes 1 (`imu`) and 4 (`temperature`) retired;
+  the chassis IMU moved to the Central (0x308, 0x309) with its orientation quaternion (0x30E);
+  each wheel hub sends wheel speed and shock position (0x310..0x313) and its own brake
+  temperature (0x503..0x506); the CVT temperature comes from the powertrain (0x502); fuel flow
+  (0x202, unit `mL/min`, appended to the unit list) replaces fuel level (0x201); the wheel hub
+  battery frames (0x30A..0x30D) are gone; the bus runs at 1 Mbit/s. Retired ids are listed in
+  `[retired]` of `car/catalog.toml` and in [`can-ids.md`](can-ids.md). Log format and CSV export
+  are unchanged.
+- **5** (2026-11): a sample counter in every frame with two free bytes; stress in three frames.
 
 ## Golden fixtures
 

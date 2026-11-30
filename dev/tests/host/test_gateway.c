@@ -64,7 +64,7 @@ static void test_status_text(void)
                              .fw_version    = 0x000200};
     lbr_can_frame_t     f;
     for (unsigned p = 0; p < LBR_HEALTH_PAGE_COUNT; p++) {
-        lbr_can_encode_health_page(LBR_NODE_IMU, &h, p, &f);
+        lbr_can_encode_health_page(LBR_NODE_POWERTRAIN, &h, p, &f);
         lbr_node_table_on_frame(&t, &f, 1000);
     }
     lbr_can_encode_health_page(LBR_NODE_STRESS, &h, 0, &f);
@@ -75,14 +75,14 @@ static void test_status_text(void)
     lbr_health_record_t gw = {
         .state = LBR_NODE_RUN, .flags = LBR_HF_TIME_SYNCED | LBR_HF_SD_PRESENT, .uptime_ms = 5000};
     char buf[512];
-    t.missing = 1u << LBR_NODE_TEMPERATURE;
+    t.missing = 1u << LBR_NODE_CORNER_BL;
     size_t n  = lbr_status_format(&gw, "00000012.LBR", 459, &t, 15000000, buf, sizeof buf);
     CHECK(n > 0 && n < sizeof buf);
     CHECK(strstr(buf, "central RUN sync sd up 5s log=00000012.LBR") != NULL);
-    CHECK(strstr(buf, "imu LOST") != NULL);
+    CHECK(strstr(buf, "powertrain LOST") != NULL);
     CHECK(strstr(buf, "stress LOST 14s") != NULL);
     CHECK(strstr(buf, "can tec0 boff0 bus 45.9%") != NULL);
-    CHECK(strstr(buf, "temperature MISSING (never heard)") != NULL);
+    CHECK(strstr(buf, "corner_bl MISSING (never heard)") != NULL);
     for (size_t i = 0; i < n; i++) {
         CHECK((unsigned char)buf[i] < 0x80);
     }

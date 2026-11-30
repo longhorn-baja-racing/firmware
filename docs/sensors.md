@@ -29,15 +29,20 @@ signal order, separated by `;`. Empty means not fitted.
 | Entry | Input | Typical sensors |
 | --- | --- | --- |
 | `-` | not fitted | |
-| `adc gpio=34 mv0=310 v0=0 mv1=2980 v1=100` | ADC1 pin, two-point linear calibration | potentiometers (pedals, steering), fuel sender, a battery divider |
-| `adc gpio=36 curve=ntc r25=10000 beta=3950 rpull=10000 vsup=3300` | NTC thermistor to ground with a pull-up | CVT temperature |
-| `pulse gpio=27 scale=60 stall_ms=1000` | edge-to-edge frequency x `scale` | engine or CVT speed (`scale` = 60 / pulses per rev) |
+| `adc gpio=1 mv0=310 v0=0 mv1=2980 v1=100` | ADC1 pin, two-point linear calibration | potentiometers (pedals, shock travel), the AS5600's analog output, a battery divider |
+| `adc gpio=2 curve=ntc r25=10000 beta=3950 rpull=10000 vsup=3300` | NTC thermistor to ground with a pull-up | a thermistor (none on the 2027 car) |
+| `pulse gpio=4 scale=60 stall_ms=1000` | edge-to-edge frequency x `scale` | engine, CVT, or wheel speed (`scale` = 60 / pulses per rev); fuel flow (`scale` = 60000 / pulses per L gives mL/min) |
 | `din gpio=4 active=low pull=up` | debounced switch | a bool signal |
 | `din gpio=4,5,18,19` | several pins as a bitmask (bit i = i-th pin) | a bitmask signal |
 
-Pins are checked against the node's chip: on the classic ESP32 (powertrain, driver_input,
-temperature, stress) ADC1 is GPIO 32..39 and 34..39 have no internal pulls; on the ESP32-C5
-(imu, central, cockpit, corners) ADC1 is GPIO 1..6 and GPIO 15..22 belong to flash.
+Pins are checked against the node's chip. Every node of the 2027 car is an ESP32-C5: ADC1 is
+GPIO 1..6 and GPIO 15..22 belong to flash and PSRAM. (The classic ESP32 table is still in
+LBRLib: ADC1 is GPIO 32..39 there and 34..39 have no internal pulls.)
+
+The 2027 car's io slots: powertrain `speeds` (spark plug pickup behind its conditioning circuit,
+CVT hall sensor) and `fuel` (fuel flow pulses); driver_input `inputs` (two pedal pots, the
+AS5600 analog output); each corner's `wheel` (wheel speed hall sensor, then the shock pot, calibrated in meters:
+`v1=0.25` for 250 mm of travel); the cockpit `battery`.
 
 ADC options: `avg=` samples per reading (default 4), `lo=`/`hi=` electrical window in mV (outside
 it the channel reads `SENSOR_FAULT`: open or shorted sensor), `min=`/`max=` physical range
@@ -58,9 +63,10 @@ signal, ...) fails that slot's init, so it reports `SENSOR_INIT_FAIL` and `SENSO
 looking not fitted; the reason is in the node's log output.
 
 Limits of the on-chip ADC: about 150..2450 mV is its accurate range at 12 dB attenuation, so
-divide 5 V sensors down; and it is too noisy for strain gauges (the `stress` node needs a bridge
-amplifier/ADC part). Brake temperatures (likely thermocouples or IR) and the IMUs need part
-drivers too.
+divide 5 V sensors down; and it is too noisy for strain gauges. The parts with their own
+protocol need part drivers, not yet written: the ISM330DHCX (wheel hub IMU), the BNO085 (chassis
+IMU on the Central, bound with `LBR_CENTRAL_MAIN(..., .init = ...)`), the MLX90614 (brake and CVT
+temperature), and the ADS131M08 (strain). Until then those slots report `NOT_FITTED`.
 
 **GPS** (on the `central` node) works with any module that outputs NMEA 0183: set `CONFIG_LBR_GPS_RX_GPIO`
 (and baud). GGA, RMC, and GSA from any talker are used; bad checksums are counted and ignored, a

@@ -56,7 +56,7 @@ static lbr_logger_t     *s_log;
 static lbr_transport_t  *s_usb;
 static SemaphoreHandle_t s_locks[LBR_GW_LOCK_COUNT_];
 
-/* The Central's own slots (GPS, cockpit status). */
+/* The Central's own slots (GPS, chassis IMU, cockpit status). */
 static const lbr_central_app_t *s_app;
 static lbr_sensor_t             s_sensors[LBR_NODE_MAX_SENSORS];
 static lbr_acq_t                s_acq[LBR_NODE_MAX_SENSORS];
@@ -452,6 +452,13 @@ static void bind_slots(void)
             default:
                 break; /* cockpit link: bound once the core exists (central_main) */
         }
+    }
+    if (s_app->init != NULL) {
+        s_app->init(&node);
+    }
+    lbr_node_finish(&node);
+    if (s_plan_cfg.app_error != NULL) {
+        ESP_LOGE(TAG, "app setup: %s", s_plan_cfg.app_error);
     }
 }
 

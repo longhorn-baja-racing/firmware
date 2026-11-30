@@ -55,7 +55,7 @@ python3 dev/tools/lbr_decode.py stream sim-out/usb_stream.bin
 | Central (`gw_core.c`): authoritative logging, node table, time master, GPS and cockpit-status slots, USB/WiFi stream, LoRa policy, cockpit link (`cockpit_link.c`) | the CAN controllers and bus: bit-timed 11-bit frames with stuffing, arbitration, TX queues, acceptance filter, error frames, TEC/REC, bus-off and recovery |
 | CAN sensor nodes, wheel hubs included (`node_core.c`, the same runtime as on the car), the cockpit (`cockpit_core.c`) | the cockpit's 5 GHz WiFi: UDP datagrams with 1..3 ms latency, loss, and out-of-range; each node's crystal (ppm error) and boot time |
 | time sync servo, CAN frame table and codecs, bus decoder, node plans | the SD card (a file; pull it or fail writes), USB/WiFi/LoRa links (counted, USB written to a file) |
-| logger, log keeper (SD session, remount, LOSS records), packet framing, COBS, LoRa airtime and duty limiter, input-spec parsing and conversion (`sensor_io.c`, per chip), NMEA parser, value tables | the vehicle and sensors: a Baja car lapping a loop; pots, pickups, NTCs, five IMUs, the cockpit battery, GPS receiver |
+| logger, log keeper (SD session, remount, LOSS records), packet framing, COBS, LoRa airtime and duty limiter, input-spec parsing and conversion (`sensor_io.c`, per chip), NMEA parser, value tables | the vehicle and sensors: a Baja car lapping a loop; pots, pickups, the fuel flow sensor, IR thermometers, five IMUs, strain gauges, the cockpit battery, GPS receiver |
 
 Not covered: the `*_esp.c` hardware glue and the node apps' task wiring (TWAI driver, FATFS,
 radios, WiFi/UDP sockets, BLE, OTA).
@@ -86,11 +86,10 @@ The same language in the UI console, in scenarios, and on `lbr_sim --interactive
 | `drive race\|idle` | vehicle on the course or idling in the pit |
 | `expect <target> <metric> <op> <value>` | a check (see below) |
 
-Nodes: `central imu powertrain driver_input temperature stress corner_fl corner_fr corner_bl
-corner_br cockpit`. Slots are the names in each node's plan (`imu`: chassis;
-`powertrain`: speeds, fuel; `driver_input`: inputs; `temperature`: brakes, cvt; `stress`: stress;
-`central`: gps, cockpit_status; corners: imu; `cockpit`: battery); signals are catalog
-names (`ENGINE_RPM`, `IMU_FL_ACCEL_Z`, ...).
+Nodes: `central powertrain driver_input stress corner_fl corner_fr corner_bl corner_br
+cockpit`. Slots are the names in each node's plan (`central`: gps, chassis, cockpit_status;
+`powertrain`: speeds, cvt, fuel; `driver_input`: inputs; `stress`: stress; corners: imu, wheel,
+brake; `cockpit`: battery); signals are catalog names (`ENGINE_RPM`, `IMU_FL_ACCEL_Z`, ...).
 
 ### Checks
 
@@ -118,8 +117,11 @@ build-dev/sim/lbr_sim --seed 7 --duration 30                       # just run, p
 
 | Scenario | Covers |
 | --- | --- |
-| `nominal` | boot, CAN sync on all ten nodes, all nodes RUN, bus load under 50 %, no drops, log integrity, links, GPS and cockpit |
-| `sensor_faults` | unplugged part (retry and recovery), open circuit, out of range (input and CAN field), the Central's GPS going quiet, a wheel hub IMU failing |
+| `nominal` | boot, CAN sync on all eight CAN nodes, all nodes RUN, bus load under 50 % at 1 Mbit/s, no drops, log integrity, links, GPS and cockpit, every new 2027 signal |
+| `sensor_faults` | unplugged part (retry and recovery: a brake IR thermometer, the chassis IMU on the Central), open circuit, out of range (input and CAN field), the Central's GPS going quiet, a wheel hub IMU failing |
+| `wheel_hubs` | wheel speed, shock position, and brake temperature from every hub, a hub off the bus and back, an open shock pot |
+| `node_missing` | a board that never comes up (the powertrain), reported missing, then found |
+| `car_logic` | derived outputs (CVT ratio, fuel used, overheat alarms) and their reasons when inputs are gone |
 | `can_faults` | unplugged CAN cable (node lost / found), bus-off recovery, a wheel hub off the bus, noisy bus |
 | `wifi` | cockpit datagram loss (counted), the cockpit out of range and back, low battery |
 | `time_sync` | +/-400 ppm crystals, Central reboot and new epoch |

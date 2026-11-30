@@ -183,18 +183,18 @@ class ParsingTest(unittest.TestCase):
     def test_stat(self):
         text = ("central DEGRADED sync sd up 120s log=00000003.lbrlog can tec2 boff1 bus 45.9%\n"
                 "powertrain RUN sync up 118s sens 3 cal 3 fw 0.2.0\n"
-                "imu DEGRADED nosync up 4s sens 1 cal 0 fw 0.2.0 SIM\n"
-                "stress LOST 12s\ntemperature up (no heartbeat yet)\ncorner_fl MISSING (never heard)\n")
+                "driver_input DEGRADED nosync up 4s sens 1 cal 0 fw 0.2.0 SIM\n"
+                "stress LOST 12s\ncorner_bl up (no heartbeat yet)\ncorner_fl MISSING (never heard)\n")
         st = parsing.parse_stat(text)
         c = st["central"]
         self.assertEqual((c["state"], c["synced"], c["sd"], c["log"], c["tec"], c["bus_off"],
                           c["bus_load"]), ("DEGRADED", True, True, "00000003.lbrlog", 2, 1, 45.9))
         n = {x["node"]: x for x in st["nodes"]}
         self.assertEqual((n["powertrain"]["sensors"], n["powertrain"]["fw"]), (3, "0.2.0"))
-        self.assertTrue(n["imu"]["sim"])
-        self.assertFalse(n["imu"]["synced"])
+        self.assertTrue(n["driver_input"]["sim"])
+        self.assertFalse(n["driver_input"]["synced"])
         self.assertEqual(n["stress"]["lost_s"], 12)
-        self.assertEqual(n["temperature"]["state"], "UP")
+        self.assertEqual(n["corner_bl"]["state"], "UP")
         self.assertEqual(n["corner_fl"]["state"], "MISSING")
         bare = parsing.parse_stat("central FAULT sync up 3s log=none can tec0 boff0\n")
         self.assertIsNone(bare["central"]["log"])
@@ -304,13 +304,13 @@ class MonitorTest(unittest.TestCase):
 class DeployReplyTest(unittest.TestCase):
     def test_parse_and_explain(self):
         import lbr_deploy
-        ok = lbr_deploy.parse_reply("UPD imu INFO OK state=IDLE hash=1a2b3c4d pending=0")
+        ok = lbr_deploy.parse_reply("UPD stress INFO OK state=IDLE hash=1a2b3c4d pending=0")
         self.assertEqual((ok["result"], ok["hash"], ok["pending"]), ("OK", "1a2b3c4d", "0"))
-        down = lbr_deploy.parse_reply("UPD imu INFO ERR can_tx")
+        down = lbr_deploy.parse_reply("UPD stress INFO ERR can_tx")
         self.assertEqual((down["result"], down["why"]), ("ERR", "can_tx"))
         self.assertIn("CAN is not running", lbr_deploy.explain(down))
-        t = lbr_deploy.parse_reply("UPD imu INFO TIMEOUT")
-        self.assertEqual(lbr_deploy.explain(t), "UPD imu INFO TIMEOUT")
+        t = lbr_deploy.parse_reply("UPD stress INFO TIMEOUT")
+        self.assertEqual(lbr_deploy.explain(t), "UPD stress INFO TIMEOUT")
 
 
 class HttpTest(unittest.TestCase):
@@ -357,7 +357,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/state", host="evil.example:%d" % self.port)[0], 403)
         self.assertEqual(self.request("POST", "/api/job", origin="http://evil.example",
                                       body=b"{}")[0], 403)
-        status, data = self.request("POST", "/api/job", body=b'{"kind": "flash", "target": "imu"}')
+        status, data = self.request("POST", "/api/job", body=b'{"kind": "flash", "target": "stress"}')
         self.assertEqual(status, 400)
         self.assertIn(b"port", data)
         self.assertEqual(self.request("POST", "/api/job", body=b"not json")[0], 400)

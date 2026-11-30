@@ -37,7 +37,7 @@ endif()
 
 # Every node's plan (pure data) is compiled in, so the frame-table rules and
 # the system-wide CAN budget are checked against the real configurations.
-set(LBR_NODE_PLANS imu powertrain driver_input temperature stress central cockpit corner)
+set(LBR_NODE_PLANS powertrain driver_input stress central cockpit corner)
 add_library(lbr_plans STATIC)
 foreach(node IN LISTS LBR_NODE_PLANS)
     target_sources(lbr_plans PRIVATE "${LBR_ROOT}/car/nodes/${node}/main/${node}_plan.c")

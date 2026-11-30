@@ -5,7 +5,7 @@ menu "LBR corner node"
         default LBR_CORNER_FL
         help
             The same firmware runs on all four wheel hub nodes; this picks
-            the CAN node id (7..10) and the IMU frames it sends.
+            the CAN node id (7..10) and the frames it sends.
 
         config LBR_CORNER_FL
             bool "FL (front left)"

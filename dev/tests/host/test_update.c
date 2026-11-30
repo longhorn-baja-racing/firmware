@@ -316,16 +316,17 @@ static void test_base64(void)
 
 static void test_stage_and_activate(void)
 {
-    static const uint8_t ids[] = {LBR_NODE_IMU, LBR_NODE_POWERTRAIN, 0};
+    static const uint8_t ids[] = {LBR_NODE_STRESS, LBR_NODE_POWERTRAIN, 0};
     static uint8_t       img[5000];
     char                 line[64];
     setup(ids, true);
     make_image(img, sizeof img, 1);
 
-    CHECK(strstr(cmd("imu BEGIN 5000"), "UPD imu BEGIN OK state=RECEIVING next=0 ver=1") != NULL);
-    CHECK(upload("imu", img, sizeof img, NULL));
-    snprintf(line, sizeof line, "imu END %08lx", (unsigned long)lbr_crc32(img, sizeof img));
-    CHECK(strstr(cmd(line), "UPD imu END OK state=STAGED") != NULL);
+    CHECK(strstr(cmd("stress BEGIN 5000"), "UPD stress BEGIN OK state=RECEIVING next=0 ver=1") !=
+          NULL);
+    CHECK(upload("stress", img, sizeof img, NULL));
+    snprintf(line, sizeof line, "stress END %08lx", (unsigned long)lbr_crc32(img, sizeof img));
+    CHECK(strstr(cmd(line), "UPD stress END OK state=STAGED") != NULL);
     CHECK_EQ_U(B.flash[0].len, sizeof img);
     CHECK(memcmp(B.flash[0].mem, img, sizeof img) == 0);
     CHECK(B.flash[0].staged);
@@ -340,11 +341,12 @@ static void test_stage_and_activate(void)
     CHECK(B.flash[0].activated);
     CHECK(!B.flash[1].activated);
     CHECK_EQ_U(B.qn, 1);
-    CHECK_EQ_U(B.q[0].node, LBR_NODE_IMU);
+    CHECK_EQ_U(B.q[0].node, LBR_NODE_STRESS);
 
     B.flash[0].running_hash = 0x0123ABCD;
     B.flash[0].pending      = true;
-    CHECK(strstr(cmd("imu INFO"), "UPD imu INFO OK state=IDLE hash=0123abcd pending=1") != NULL);
+    CHECK(strstr(cmd("stress INFO"), "UPD stress INFO OK state=IDLE hash=0123abcd pending=1") !=
+          NULL);
     CHECK(strstr(cmd("2 INFO"), "UPD powertrain INFO OK") != NULL);
 }
 
@@ -407,26 +409,26 @@ static void test_bad_image_never_staged(void)
 
 static void test_abort_and_restart(void)
 {
-    static const uint8_t ids[] = {LBR_NODE_TEMPERATURE, 0};
+    static const uint8_t ids[] = {LBR_NODE_DRIVER_INPUT, 0};
     static uint8_t       img[200];
     setup(ids, true);
     make_image(img, sizeof img, 4);
 
-    CHECK(strstr(cmd("temperature BEGIN 200"), "BEGIN OK") != NULL);
+    CHECK(strstr(cmd("driver_input BEGIN 200"), "BEGIN OK") != NULL);
     CHECK(strstr(cmd("ALL ABORT"), "SENT") != NULL);
     CHECK_EQ_U(B.node[0].state, LBR_UPD_IDLE);
     CHECK_EQ_I(B.flash[0].abort_calls, 1);
 
     /* Node restarts mid-transfer (power cut): it forgot, and says so. */
-    CHECK(strstr(cmd("temperature BEGIN 200"), "BEGIN OK") != NULL);
-    lbr_upd_node_init(&B.node[0], LBR_NODE_TEMPERATURE, &B.ota[0], node_send, NULL);
-    CHECK(!upload("temperature", img, sizeof img, NULL));
-    CHECK(strstr(cmd("temperature QUERY"), "state=IDLE") != NULL);
+    CHECK(strstr(cmd("driver_input BEGIN 200"), "BEGIN OK") != NULL);
+    lbr_upd_node_init(&B.node[0], LBR_NODE_DRIVER_INPUT, &B.ota[0], node_send, NULL);
+    CHECK(!upload("driver_input", img, sizeof img, NULL));
+    CHECK(strstr(cmd("driver_input QUERY"), "state=IDLE") != NULL);
 
     /* A second BEGIN restarts from zero. */
-    CHECK(strstr(cmd("temperature BEGIN 200"), "BEGIN OK") != NULL);
-    CHECK(upload("temperature", img, 100, NULL));
-    CHECK(strstr(cmd("temperature BEGIN 200"), "BEGIN OK state=RECEIVING next=0") != NULL);
+    CHECK(strstr(cmd("driver_input BEGIN 200"), "BEGIN OK") != NULL);
+    CHECK(upload("driver_input", img, 100, NULL));
+    CHECK(strstr(cmd("driver_input BEGIN 200"), "BEGIN OK state=RECEIVING next=0") != NULL);
 }
 
 static void test_no_slot_and_silence(void)
@@ -441,16 +443,18 @@ static void test_no_slot_and_silence(void)
 
 static void test_bad_lines(void)
 {
-    static const uint8_t ids[] = {LBR_NODE_IMU, 0};
+    static const uint8_t ids[] = {LBR_NODE_STRESS, 0};
     setup(ids, true);
-    CHECK(strstr(cmd("imu FROB"), "UPD ERR unknown op FROB") != NULL);
+    CHECK(strstr(cmd("stress FROB"), "UPD ERR unknown op FROB") != NULL);
     CHECK(strstr(cmd("cockpit BEGIN 10"), "UPD ERR usage") != NULL); /* not on CAN */
     CHECK(strstr(cmd("central BEGIN 10"), "UPD ERR usage") != NULL); /* relays; USB only */
     CHECK(strstr(cmd("6 BEGIN 10"), "UPD ERR usage") != NULL);
+    CHECK(strstr(cmd("1 BEGIN 10"), "UPD ERR usage") != NULL); /* retired id: no such node */
+    CHECK(strstr(cmd("imu BEGIN 10"), "UPD ERR usage") != NULL);
     CHECK(strstr(cmd(""), "UPD ERR usage") != NULL);
-    CHECK(strstr(cmd("imu DATA 0 !!!!"), "UPD ERR bad DATA") != NULL);
-    CHECK(strstr(cmd("imu DATA x TWFu"), "UPD ERR bad DATA") != NULL);
-    CHECK(strstr(cmd("imu END xyz"), "UPD ERR END") != NULL);
+    CHECK(strstr(cmd("stress DATA 0 !!!!"), "UPD ERR bad DATA") != NULL);
+    CHECK(strstr(cmd("stress DATA x TWFu"), "UPD ERR bad DATA") != NULL);
+    CHECK(strstr(cmd("stress END xyz"), "UPD ERR END") != NULL);
     CHECK(strstr(cmd("ALL BEGIN 1"), "UPD ERR ALL takes") != NULL);
     char big[LBR_UPD_LINE_MAX + 10];
     memset(big, 'A', sizeof big - 1);

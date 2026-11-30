@@ -36,9 +36,13 @@ static void test_ids_stable(void)
     /* Ids are wire protocol: these must never change. */
     CHECK_EQ_U(LBR_SIG_BRAKE_PEDAL, 0x0100);
     CHECK_EQ_U(LBR_SIG_ENGINE_RPM, 0x0200);
-    CHECK_EQ_U(LBR_SIG_FUEL_LEVEL, 0x0202);
+    CHECK_EQ_U(LBR_SIG_FUEL_FLOW, 0x0203); /* 0x0202 (FUEL_LEVEL) is retired */
     CHECK_EQ_U(LBR_SIG_IMU_FL_ACCEL_X, 0x0300);
     CHECK_EQ_U(LBR_SIG_IMU_CH_GYRO_Z, 0x031D);
+    CHECK_EQ_U(LBR_SIG_CHASSIS_QUAT_Z, 0x0327);
+    CHECK_EQ_U(LBR_SIG_WHEEL_SPEED_FL, 0x0330);
+    CHECK_EQ_U(LBR_SIG_SHOCK_POS_BR, 0x0337);
+    CHECK_EQ_U(LBR_SIG_TEMP_BRAKE_BR, 0x0503);
 
     CHECK_EQ_U(LBR_SIG_STRESS_8, 0x0407);
     CHECK_EQ_U(LBR_SIG_TEMP_CVT, 0x0504);
@@ -46,11 +50,9 @@ static void test_ids_stable(void)
     CHECK_EQ_U(LBR_SIG_COCKPIT_LINK, 0x0611);
     CHECK_EQ_U(LBR_SIG_EVENT, 0x0700);
     CHECK_EQ_U(LBR_SIG_FAULT, 0x0701);
-    /* Node ids 1..10 are the DAQ-WIRING "CAN node N" numbers. */
-    CHECK_EQ_U(LBR_NODE_IMU, 0x01);
+    /* Node ids 1..10 are the DAQ-WIRING "CAN node N" numbers (1 and 4 retired). */
     CHECK_EQ_U(LBR_NODE_POWERTRAIN, 0x02);
     CHECK_EQ_U(LBR_NODE_DRIVER_INPUT, 0x03);
-    CHECK_EQ_U(LBR_NODE_TEMPERATURE, 0x04);
     CHECK_EQ_U(LBR_NODE_STRESS, 0x05);
     CHECK_EQ_U(LBR_NODE_CENTRAL, 0x06);
     CHECK_EQ_U(LBR_NODE_CORNER_FL, 0x07);
@@ -88,7 +90,7 @@ static void test_sample_roundtrip(void)
 {
     lbr_sample_t s = {
         .signal    = LBR_SIG_TEMP_CVT,
-        .source    = LBR_NODE_TEMPERATURE,
+        .source    = LBR_NODE_POWERTRAIN,
         .type      = LBR_VAL_F32,
         .valid     = true,
         .synced    = true,

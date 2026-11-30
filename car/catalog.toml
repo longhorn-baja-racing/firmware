@@ -7,7 +7,7 @@
 #
 #     python3 lbrlib/tools/lbrgen.py car/catalog.toml
 #
-# CI runs it with --check. It is part of the shared protocol (version 5):
+# CI runs it with --check. It is part of the shared protocol (version 6):
 # signal ids, names, types, units, frame ids, layouts, rates, and node ids
 # are folded into lbr_catalog_hash(). Changing any of them means
 # regenerating the golden fixtures and updating the dashboard app in step.
@@ -46,9 +46,12 @@
 #                     { name, id, unit, enc, scale = 1.0, type = "f32", desc }
 #                     enc: i16 u16 u8 i32 u32. type: f32 i32 u32 bool status.
 #                     unit: none m_per_s2 rad_per_s deg_c rpm m_per_s percent
-#                     deg_e7 meter degree count microstrain unix_s bitmask.
+#                     deg_e7 meter degree count microstrain unix_s bitmask
+#                     ml_per_min.
 #
 # [[signal]]          signals that travel in no data frame (events).
+# [retired]           node_ids, frame_ids, signal_ids that a log may hold but
+#                     no longer exist. lbrgen refuses any reuse of them.
 # [lora]              items = [[signal, min_interval_ms], ...]: the in-race
 #                     LoRa subset, in priority order.
 # [cockpit]           signals = [...]: what the Central sends the cockpit
@@ -57,94 +60,101 @@
 can_max = 10
 
 # --- Nodes (DAQ-WIRING.md section 4) -------------------------------------------------
-
-[node.imu]
-id = 1
-board = "ESP32-C5"
-about = "IMU Controller: the chassis IMU"
-slots = ["chassis"]
+# Ids 1 (imu) and 4 (temperature) are retired: the chassis IMU moved to the
+# Central, the brake temperatures to the wheel hubs, the CVT temperature to
+# the powertrain (2027 layout, 2026-11-29).
 
 [node.powertrain]
 id = 2
-board = "ESP32"
-about = "Powertrain Controller: fuel level, engine speed, CVT speed"
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "Powertrain Controller: engine speed, CVT speed, CVT temperature, fuel flow"
 slots = [
-  { name = "speeds", input = "io", hint = "pulse inputs (pickup or hall sensor)" },
-  { name = "fuel", input = "io", hint = "an adc input (fuel sender)" },
+  { name = "speeds", input = "io", hint = "pulse inputs (conditioned spark plug pickup, CVT hall sensor)" },
+  { name = "cvt", hint = "an MLX90614 IR thermometer part driver" },
+  { name = "fuel", input = "io", hint = "a pulse input (inline fuel flow sensor; scale = 60 / pulses per mL gives mL/min)" },
 ]
 
 [node.driver_input]
 id = 3
-board = "ESP32"
-about = "Driver Input Controller: brake pedal, gas pedal, steering angle"
-slots = [{ name = "inputs", input = "io", hint = "adc inputs (potentiometers)" }]
-
-[node.temperature]
-id = 4
-board = "ESP32"
-about = "Temperature Controller: four brake temperatures, CVT temperature"
-slots = [
-  { name = "brakes", input = "io", hint = "a thermocouple or IR part driver instead" },
-  { name = "cvt", input = "io", hint = "an adc input (NTC thermistor)" },
-]
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "Driver Input Controller (the cockpit PCB on CAN): brake pedal, gas pedal, steering angle"
+slots = [{ name = "inputs", input = "io", hint = "adc inputs (pedal potentiometers, the AS5600's analog output)" }]
 
 [node.stress]
 id = 5
-board = "ESP32"
-about = "Stress Controller: stress sensors 1..8"
-slots = [{ name = "stress", input = "io", hint = "a bridge amplifier/ADC part driver instead (the on-chip ADC is too noisy)" }]
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "Stress Controller: strain gauges 1..8"
+slots = [{ name = "stress", hint = "an ADS131M08 bridge ADC part driver (the on-chip ADC is too noisy)" }]
 
 [node.central]
 id = 6
-board = "ESP32-C5"
-about = "Central Controller: logger, time master, LoRa, GPS, cockpit link"
+board = "ESP32-C5-WROOM-1-N16R8"
+about = "Central Controller: logger, time master, chassis IMU, GPS, LoRa, cockpit link"
 link = "CAN, pit/cockpit WiFi access point, LoRa, USB, BLE"
 role = "central"
 listen_all = true
 slots = [
   { name = "gps", input = "gps", signals = ["GPS_LATITUDE", "GPS_LONGITUDE", "GPS_ALTITUDE", "GPS_SPEED", "GPS_COURSE", "GPS_FIX", "GPS_SATELLITES", "GPS_HDOP", "GPS_UTC"] },
+  { name = "chassis", hint = "a BNO085 IMU part driver" },
   { name = "cockpit_status", input = "cockpit_link" },
 ]
 
 [node.corner_fl]
 id = 7
-board = "Mini ESP32-C5"
-about = "FL wheel hub: suspension IMU, own battery"
-link = "CAN (own battery)"
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "FL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
 app = "corner"
-slots = ["imu", { name = "battery", input = "io", hint = "an adc input behind a divider, calibrated in percent" }]
+slots = [
+  "imu",
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
+]
 
 [node.corner_fr]
 id = 8
-board = "Mini ESP32-C5"
-about = "FR wheel hub: suspension IMU, own battery"
-link = "CAN (own battery)"
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "FR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
 app = "corner"
-slots = ["imu", { name = "battery", input = "io", hint = "an adc input behind a divider, calibrated in percent" }]
+slots = [
+  "imu",
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
+]
 
 [node.corner_bl]
 id = 9
-board = "Mini ESP32-C5"
-about = "BL wheel hub: suspension IMU, own battery"
-link = "CAN (own battery)"
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "BL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
 app = "corner"
-slots = ["imu", { name = "battery", input = "io", hint = "an adc input behind a divider, calibrated in percent" }]
+slots = [
+  "imu",
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
+]
 
 [node.corner_br]
 id = 10
-board = "Mini ESP32-C5"
-about = "BR wheel hub: suspension IMU, own battery"
-link = "CAN (own battery)"
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "BR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
 app = "corner"
-slots = ["imu", { name = "battery", input = "io", hint = "an adc input behind a divider, calibrated in percent" }]
+slots = [
+  "imu",
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
+]
 
 [node.cockpit]
 id = 11
-board = "ESP32-C5"
-about = "Cockpit Controller: the driver's display, over WiFi"
+board = "ESP32-C5-WROOM-1-N8R8"
+about = "Cockpit Controller: the driver's display, over WiFi, own battery"
 link = "WiFi to the Central"
 role = "cockpit"
 slots = [{ name = "battery", signals = ["COCKPIT_BATTERY"], rate_hz = 1, input = "io", hint = "an adc input behind a divider (ESP32-C5 ADC1: GPIO 1..6), calibrated in percent" }]
+
+[retired]
+node_ids = [1, 4]                                          # imu, temperature
+frame_ids = [0x201, 0x30A, 0x30B, 0x30C, 0x30D, 0x500, 0x501]  # FUEL_LEVEL, CORNER_*_BATTERY, BRAKE_TEMPS, CVT_TEMP (v5)
+signal_ids = [0x0202, 0x0320, 0x0321, 0x0322, 0x0323]      # FUEL_LEVEL, CORNER_*_BATTERY
 
 # --- Data frames (DAQ-WIRING.md section 7) -------------------------------------------
 # Scales marked TBD are provisional until the parts are chosen.
@@ -175,18 +185,19 @@ signals = [
 ]
 
 [[frame]]
-id = 0x201
-name = "FUEL_LEVEL"
+id = 0x202
+name = "FUEL_FLOW"
 sender = "powertrain"
 slot = "fuel"
-rate_hz = 1
+rate_hz = 10
 counter = true
-signals = [ # 0.1 % (TBD)
-  { name = "FUEL_LEVEL", id = 0x0202, unit = "percent", enc = "i16", scale = 0.1, desc = "Fuel level, percent of usable tank" },
+signals = [ # 0.01 mL/min, up to 655 mL/min (the engine burns well under 100)
+  { name = "FUEL_FLOW", id = 0x0203, unit = "ml_per_min", enc = "u16", scale = 0.01, desc = "Fuel flow to the carburetor" },
 ]
 
 # IMUs: accel 0.01 m/s^2 (+/-327 m/s^2), gyro 0.001 rad/s (+/-32.7 rad/s). Each wheel hub sends
-# its own suspension IMU; the IMU Controller sends the chassis IMU. Values are sensor-frame.
+# its own suspension IMU (mounted on the upright, not the spinning hub); the Central sends the
+# chassis IMU. Values are sensor-frame.
 
 [[frame]]
 id = 0x300
@@ -295,7 +306,7 @@ signals = [
 [[frame]]
 id = 0x308
 name = "IMU_CH_ACCEL"
-sender = "imu"
+sender = "central"
 slot = "chassis"
 rate_hz = 100
 counter = true
@@ -308,7 +319,7 @@ signals = [
 [[frame]]
 id = 0x309
 name = "IMU_CH_GYRO"
-sender = "imu"
+sender = "central"
 slot = "chassis"
 rate_hz = 100
 counter = true
@@ -318,50 +329,67 @@ signals = [
   { name = "IMU_CH_GYRO_Z", id = 0x031D, unit = "rad_per_s", enc = "i16", scale = 0.001, desc = "Chassis IMU angular rate, sensor Z" },
 ]
 
-# Wheel hub batteries: whole percent, once a second.
+[[frame]]
+id = 0x30E
+name = "CHASSIS_ORIENTATION"
+sender = "central"
+slot = "chassis"
+rate_hz = 100
+signals = [ # unit quaternion, Q14 (the BNO085's own format); sensor frame to the IMU's world frame
+  { name = "CHASSIS_QUAT_W", id = 0x0324, unit = "none", enc = "i16", scale = 0.00006103515625, desc = "Chassis orientation quaternion, w" },
+  { name = "CHASSIS_QUAT_X", id = 0x0325, unit = "none", enc = "i16", scale = 0.00006103515625, desc = "Chassis orientation quaternion, x" },
+  { name = "CHASSIS_QUAT_Y", id = 0x0326, unit = "none", enc = "i16", scale = 0.00006103515625, desc = "Chassis orientation quaternion, y" },
+  { name = "CHASSIS_QUAT_Z", id = 0x0327, unit = "none", enc = "i16", scale = 0.00006103515625, desc = "Chassis orientation quaternion, z" },
+]
+
+# Wheel hubs: wheel speed (hall sensor) and shock position (linear potentiometer, 0.1 mm).
 
 [[frame]]
-id = 0x30A
-name = "CORNER_FL_BATTERY"
+id = 0x310
+name = "WHEEL_FL"
 sender = "corner_fl"
-slot = "battery"
-rate_hz = 1
+slot = "wheel"
+rate_hz = 100
 counter = true
 signals = [
-  { name = "CORNER_FL_BATTERY", id = 0x0320, unit = "percent", enc = "u8", desc = "FL wheel hub battery level" },
+  { name = "WHEEL_SPEED_FL", id = 0x0330, unit = "rpm",   enc = "u16", desc = "FL wheel speed" },
+  { name = "SHOCK_POS_FL",   id = 0x0331, unit = "meter", enc = "i16", scale = 0.0001, desc = "FL shock position (linear potentiometer)" },
 ]
 
 [[frame]]
-id = 0x30B
-name = "CORNER_FR_BATTERY"
+id = 0x311
+name = "WHEEL_FR"
 sender = "corner_fr"
-slot = "battery"
-rate_hz = 1
+slot = "wheel"
+rate_hz = 100
 counter = true
 signals = [
-  { name = "CORNER_FR_BATTERY", id = 0x0321, unit = "percent", enc = "u8", desc = "FR wheel hub battery level" },
+  { name = "WHEEL_SPEED_FR", id = 0x0332, unit = "rpm",   enc = "u16", desc = "FR wheel speed" },
+  { name = "SHOCK_POS_FR",   id = 0x0333, unit = "meter", enc = "i16", scale = 0.0001, desc = "FR shock position (linear potentiometer)" },
 ]
 
 [[frame]]
-id = 0x30C
-name = "CORNER_BL_BATTERY"
+id = 0x312
+name = "WHEEL_BL"
 sender = "corner_bl"
-slot = "battery"
-rate_hz = 1
+slot = "wheel"
+rate_hz = 100
 counter = true
 signals = [
-  { name = "CORNER_BL_BATTERY", id = 0x0322, unit = "percent", enc = "u8", desc = "BL wheel hub battery level" },
+  { name = "WHEEL_SPEED_BL", id = 0x0334, unit = "rpm",   enc = "u16", desc = "BL wheel speed" },
+  { name = "SHOCK_POS_BL",   id = 0x0335, unit = "meter", enc = "i16", scale = 0.0001, desc = "BL shock position (linear potentiometer)" },
 ]
 
 [[frame]]
-id = 0x30D
-name = "CORNER_BR_BATTERY"
+id = 0x313
+name = "WHEEL_BR"
 sender = "corner_br"
-slot = "battery"
-rate_hz = 1
+slot = "wheel"
+rate_hz = 100
 counter = true
 signals = [
-  { name = "CORNER_BR_BATTERY", id = 0x0323, unit = "percent", enc = "u8", desc = "BR wheel hub battery level" },
+  { name = "WHEEL_SPEED_BR", id = 0x0336, unit = "rpm",   enc = "u16", desc = "BR wheel speed" },
+  { name = "SHOCK_POS_BR",   id = 0x0337, unit = "meter", enc = "i16", scale = 0.0001, desc = "BR shock position (linear potentiometer)" },
 ]
 
 # Stress: whole microstrain (TBD). Where each sensor sits is session config.
@@ -404,30 +432,61 @@ signals = [
   { name = "STRESS_8", id = 0x0407, unit = "microstrain", enc = "i16", desc = "Stress sensor 8" },
 ]
 
-# Temperatures: 0.1 degC.
+# Temperatures: 0.1 degC. The CVT temperature comes from the powertrain, each brake from its hub.
 
 [[frame]]
-id = 0x500
-name = "BRAKE_TEMPS"
-sender = "temperature"
-slot = "brakes"
-rate_hz = 10
-signals = [
-  { name = "TEMP_BRAKE_FL", id = 0x0500, unit = "deg_c", enc = "i16", scale = 0.1, desc = "FL brake temperature" },
-  { name = "TEMP_BRAKE_FR", id = 0x0501, unit = "deg_c", enc = "i16", scale = 0.1, desc = "FR brake temperature" },
-  { name = "TEMP_BRAKE_BL", id = 0x0502, unit = "deg_c", enc = "i16", scale = 0.1, desc = "BL brake temperature" },
-  { name = "TEMP_BRAKE_BR", id = 0x0503, unit = "deg_c", enc = "i16", scale = 0.1, desc = "BR brake temperature" },
-]
-
-[[frame]]
-id = 0x501
+id = 0x502
 name = "CVT_TEMP"
-sender = "temperature"
+sender = "powertrain"
 slot = "cvt"
 rate_hz = 10
 counter = true
 signals = [
   { name = "TEMP_CVT", id = 0x0504, unit = "deg_c", enc = "i16", scale = 0.1, desc = "CVT temperature" },
+]
+
+[[frame]]
+id = 0x503
+name = "BRAKE_TEMP_FL"
+sender = "corner_fl"
+slot = "brake"
+rate_hz = 10
+counter = true
+signals = [
+  { name = "TEMP_BRAKE_FL", id = 0x0500, unit = "deg_c", enc = "i16", scale = 0.1, desc = "FL brake temperature" },
+]
+
+[[frame]]
+id = 0x504
+name = "BRAKE_TEMP_FR"
+sender = "corner_fr"
+slot = "brake"
+rate_hz = 10
+counter = true
+signals = [
+  { name = "TEMP_BRAKE_FR", id = 0x0501, unit = "deg_c", enc = "i16", scale = 0.1, desc = "FR brake temperature" },
+]
+
+[[frame]]
+id = 0x505
+name = "BRAKE_TEMP_BL"
+sender = "corner_bl"
+slot = "brake"
+rate_hz = 10
+counter = true
+signals = [
+  { name = "TEMP_BRAKE_BL", id = 0x0502, unit = "deg_c", enc = "i16", scale = 0.1, desc = "BL brake temperature" },
+]
+
+[[frame]]
+id = 0x506
+name = "BRAKE_TEMP_BR"
+sender = "corner_br"
+slot = "brake"
+rate_hz = 10
+counter = true
+signals = [
+  { name = "TEMP_BRAKE_BR", id = 0x0503, unit = "deg_c", enc = "i16", scale = 0.1, desc = "BR brake temperature" },
 ]
 
 # Central: GPS (any NMEA receiver, WGS84) and the cockpit link.
@@ -505,16 +564,14 @@ desc = "Fault/alarm code (see lbr_event_code_t)"
 items = [
   ["ENGINE_RPM", 500], ["CVT_RPM", 500], ["GPS_SPEED", 1000],
   ["TEMP_CVT", 1000], ["TEMP_BRAKE_FL", 2000], ["TEMP_BRAKE_FR", 2000],
-  ["TEMP_BRAKE_BL", 2000], ["TEMP_BRAKE_BR", 2000], ["FUEL_LEVEL", 5000],
+  ["TEMP_BRAKE_BL", 2000], ["TEMP_BRAKE_BR", 2000], ["FUEL_FLOW", 5000],
   ["GPS_LATITUDE", 2000], ["GPS_LONGITUDE", 2000], ["GPS_FIX", 5000],
-  ["COCKPIT_BATTERY", 10000], ["CORNER_FL_BATTERY", 10000], ["CORNER_FR_BATTERY", 10000],
-  ["CORNER_BL_BATTERY", 10000], ["CORNER_BR_BATTERY", 10000],
+  ["COCKPIT_BATTERY", 10000],
 ]
 
 [cockpit]
 signals = [
-  "ENGINE_RPM", "GPS_SPEED", "FUEL_LEVEL", "TEMP_CVT", "TEMP_BRAKE_FL", "TEMP_BRAKE_FR",
+  "ENGINE_RPM", "GPS_SPEED", "FUEL_FLOW", "TEMP_CVT", "TEMP_BRAKE_FL", "TEMP_BRAKE_FR",
   "TEMP_BRAKE_BL", "TEMP_BRAKE_BR", "STRESS_1", "STRESS_2", "STRESS_3", "STRESS_4",
-  "STRESS_5", "STRESS_6", "STRESS_7", "STRESS_8", "COCKPIT_BATTERY", "CORNER_FL_BATTERY",
-  "CORNER_FR_BATTERY", "CORNER_BL_BATTERY", "CORNER_BR_BATTERY",
+  "STRESS_5", "STRESS_6", "STRESS_7", "STRESS_8", "COCKPIT_BATTERY",
 ]

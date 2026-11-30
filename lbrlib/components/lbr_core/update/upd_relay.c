@@ -108,8 +108,9 @@ static bool parse_node(const char *s, uint8_t *node)
     }
     char         *end;
     unsigned long v = strtoul(s, &end, 0);
+    /* Only a node the catalog has: a retired id is not a node any more. */
     if (*s != '\0' && *end == '\0' && v <= LBR_NODE_CAN_MAX && lbr_node_is_can((uint8_t)v) &&
-        v != LBR_NODE_CENTRAL) {
+        v != LBR_NODE_CENTRAL && strcmp(lbr_node_name((uint8_t)v), "?") != 0) {
         *node = (uint8_t)v;
         return true;
     }

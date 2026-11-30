@@ -7,6 +7,8 @@ at 4.0  expect out:CVT/Ratio value > 0.5
 at 4.0  expect out:Engine/Running value == 1
 at 4.0  expect out:Vehicle/SpeedKph valid == 1
 at 4.0  expect out:Alarms/CvtOverheat value == 0
+at 4.0  expect out:Fuel/UsedMl value > 0.5
+at 4.0  expect out:Fuel/UsedComplete value == 1
 
 # The CVT overheats: alarm on above 110, still on at 105, off below 100. With
 # its sensor open-circuit the alarm is unknown (with the reason), never "off".
@@ -27,6 +29,8 @@ at 9.0  auto TEMP_CVT
 at 9.0  disconnect powertrain
 at 13.5 expect out:CVT/Ratio status == NODE_LOST
 at 13.5 expect out:Engine/Running status == NODE_LOST
+at 13.5 expect out:Fuel/UsedMl status == NODE_LOST
+at 13.5 expect out:Fuel/UsedComplete value == 0
 at 13.5 connect powertrain
 at 15.0 expect out:CVT/Ratio valid == 1
 at 15.0 expect log intact == 1

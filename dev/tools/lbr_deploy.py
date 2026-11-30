@@ -55,17 +55,15 @@ def mark():
 
 # target -> (app directory, corner position or None, chip, how it is updated)
 TARGETS = {
-    "central":      ("central", None, "ESP32-C5", "usb"),
-    "imu":          ("imu", None, "ESP32-C5", "can"),
-    "powertrain":   ("powertrain", None, "ESP32", "can"),
-    "driver_input": ("driver_input", None, "ESP32", "can"),
-    "temperature":  ("temperature", None, "ESP32", "can"),
-    "stress":       ("stress", None, "ESP32", "can"),
-    "corner_fl":    ("corner", "fl", "Mini ESP32-C5", "can"),
-    "corner_fr":    ("corner", "fr", "Mini ESP32-C5", "can"),
-    "corner_bl":    ("corner", "bl", "Mini ESP32-C5", "can"),
-    "corner_br":    ("corner", "br", "Mini ESP32-C5", "can"),
-    "cockpit":      ("cockpit", None, "ESP32-C5", "usb"),
+    "central":      ("central", None, "ESP32-C5-WROOM-1-N16R8", "usb"),
+    "powertrain":   ("powertrain", None, "ESP32-C5-WROOM-1-N8R8", "can"),
+    "driver_input": ("driver_input", None, "ESP32-C5-WROOM-1-N8R8", "can"),
+    "stress":       ("stress", None, "ESP32-C5-WROOM-1-N8R8", "can"),
+    "corner_fl":    ("corner", "fl", "ESP32-C5-WROOM-1-N8R8", "can"),
+    "corner_fr":    ("corner", "fr", "ESP32-C5-WROOM-1-N8R8", "can"),
+    "corner_bl":    ("corner", "bl", "ESP32-C5-WROOM-1-N8R8", "can"),
+    "corner_br":    ("corner", "br", "ESP32-C5-WROOM-1-N8R8", "can"),
+    "cockpit":      ("cockpit", None, "ESP32-C5-WROOM-1-N8R8", "usb"),
     "central_s3":   ("central", None, "ESP32-S3 bench", "usb"),
 }
 CAN_TARGETS = [t for t, v in TARGETS.items() if v[3] == "can"]
@@ -243,7 +241,7 @@ def parse_reply(text):
             k, v = w.split("=", 1)
             r[k] = v
         elif r["result"] == "ERR" and "why" not in r:
-            r["why"] = w  # "UPD imu INFO ERR can_tx"
+            r["why"] = w  # "UPD stress INFO ERR can_tx"
     return r
 
 
@@ -319,10 +317,10 @@ def confirm_prompt(text):
 
 
 def cmd_list(_args):
-    print("%-13s %-15s %-10s %s" % ("target", "board", "update by", "app directory"))
+    print("%-13s %-23s %-10s %s" % ("target", "board", "update by", "app directory"))
     for t, (app, pos, chip, how) in TARGETS.items():
         where = "car/nodes/%s" % app + (" (position %s)" % pos.upper() if pos else "")
-        print("%-13s %-15s %-10s %s" % (t, chip, how.upper(), where))
+        print("%-13s %-23s %-10s %s" % (t, chip, how.upper(), where))
 
 
 def cmd_build(args):

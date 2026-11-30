@@ -3,25 +3,22 @@
 #include "corner_plan.h"
 #include "cockpit_plan.h"
 #include "driver_input_plan.h"
-#include "imu_plan.h"
 #include "lbr/can.h"
 #include "lbr/frames.h"
 #include "lbr/nodes.h"
 #include "lbr_test.h"
 #include "powertrain_plan.h"
 #include "stress_plan.h"
-#include "temperature_plan.h"
 
 /* Defaults the firmware ships with (CONFIG_LBR_CAN_BITRATE and
  * CONFIG_LBR_CAN_TX_QUEUE_LEN). Keep in sync with lbrlib/components/lbr_hw/Kconfig. */
-#define BITRATE      500000u
+#define BITRATE      1000000u
 #define TX_QUEUE_LEN 64u
 
-/* The CAN nodes (DAQ-WIRING.md "CAN node 1..10"). */
+/* The CAN nodes (DAQ-WIRING.md "CAN node 2..10"; 1 and 4 are retired). */
 static const lbr_node_plan_t *const k_can_plans[] = {
-    &lbr_plan_imu,       &lbr_plan_powertrain, &lbr_plan_driver_input, &lbr_plan_temperature,
-    &lbr_plan_stress,    &lbr_plan_central,    &lbr_plan_corner[0],    &lbr_plan_corner[1],
-    &lbr_plan_corner[2], &lbr_plan_corner[3],
+    &lbr_plan_powertrain, &lbr_plan_driver_input, &lbr_plan_stress,    &lbr_plan_central,
+    &lbr_plan_corner[0],  &lbr_plan_corner[1],    &lbr_plan_corner[2], &lbr_plan_corner[3],
 };
 #define N_CAN (sizeof k_can_plans / sizeof k_can_plans[0])
 
@@ -64,7 +61,7 @@ static void test_each_plan_valid(void)
         CHECK_EQ_I(rc, 0);
     }
     /* A CAN plan is not a wireless plan and vice versa. */
-    CHECK(lbr_plan_check(&lbr_plan_imu, false, err, sizeof err) != 0);
+    CHECK(lbr_plan_check(&lbr_plan_powertrain, false, err, sizeof err) != 0);
     CHECK(lbr_plan_check(&lbr_plan_cockpit, true, err, sizeof err) != 0);
 }
 
@@ -193,8 +190,9 @@ static void test_system_budget(void)
     total += 2u * LBR_TIME_SYNC_HZ * lbr_can_frame_bits_worst(8);
 
     uint64_t budget = (uint64_t)BITRATE * LBR_CAN_SYSTEM_BUDGET_PERMILLE / 1000u;
-    printf("  system         %7lu bit/s (%4.1f%% of bus, ceiling %u%%)\n", (unsigned long)total,
-           100.0 * (double)total / BITRATE, LBR_CAN_SYSTEM_BUDGET_PERMILLE / 10u);
+    printf("  system         %7lu bit/s (%4.1f%% of bus, ceiling %u%%; %4.1f%% at 500 kbit/s)\n",
+           (unsigned long)total, 100.0 * (double)total / BITRATE,
+           LBR_CAN_SYSTEM_BUDGET_PERMILLE / 10u, 100.0 * (double)total / 500000.0);
     CHECK(total <= budget);
 }
 
