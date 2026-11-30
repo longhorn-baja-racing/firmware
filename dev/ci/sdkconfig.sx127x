@@ -3,3 +3,5 @@
 # compiling and linking. NOT a pin map and never flashed.
 CONFIG_LBR_LORA_RADIO_SX127X=y
 CONFIG_LBR_LORA_TX_DBM=20
+# DIO0 takes the SX1262's DIO1 pin (BUSY and DIO1 do not exist for this radio).
+CONFIG_LBR_LORA_DIO0_GPIO=12
