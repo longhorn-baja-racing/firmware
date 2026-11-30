@@ -128,6 +128,7 @@ build-dev/sim/lbr_sim --seed 7 --duration 30                       # just run, p
 | `can_faults` | unplugged CAN cable (node lost / found), bus-off recovery, a wheel hub off the bus, noisy bus |
 | `wifi` | cockpit datagram loss (counted), the cockpit out of range and back, low battery |
 | `time_sync` | +/-400 ppm crystals, Central reboot and new epoch |
+| `time_drift` | the Central's crystal at -500 ppm and nodes at up to +500 ppm (1000 ppm apart) |
 | `sd_card` | pulled card, remount and new session, write errors |
 
 Add a scenario for every bug the simulator finds or every behavior you change. Runs are

@@ -378,6 +378,8 @@ in the TX-done ISR). Each node timestamps `TIME_SYNC` in its RX ISR and feeds th
 that tracks offset and rate:
 
 - corrections under 2 ms are slewed; larger ones are stepped and counted (`time_step_count`);
+- the rate correction reaches +/-1000 ppm: each crystal is within +/-500 ppm, so a node and the
+  Central can differ by up to 1000 ppm;
 - shared time never runs backwards within an epoch (a backwards correction holds the clock);
 - a Central reboot changes the 16-bit epoch, and nodes re-anchor to the new timeline;
 - acquisition on every node treats a step or new epoch as a new timeline, not as missed samples.
