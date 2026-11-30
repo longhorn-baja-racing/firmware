@@ -1,0 +1,148 @@
+menu "LBR stress node: ADS131M08 strain ADC"
+
+    config LBR_STRESS_ADC_SCLK_GPIO
+        int "ADS131M08 SCLK GPIO"
+        range -1 48
+        default -1
+        help
+            GPIO driving the ADS131M08 SCLK pin (SPI2, mode 1). -1 means not
+            configured: pins are TBD until the Stress Controller schematic is
+            confirmed, and the slot reports SENSOR_FAULT while any of SCLK,
+            MOSI, MISO, or CS is -1.
+
+    config LBR_STRESS_ADC_MOSI_GPIO
+        int "ADS131M08 DIN GPIO (MOSI)"
+        range -1 48
+        default -1
+        help
+            GPIO driving the ADS131M08 DIN pin. -1 means not configured.
+
+    config LBR_STRESS_ADC_MISO_GPIO
+        int "ADS131M08 DOUT GPIO (MISO)"
+        range -1 48
+        default -1
+        help
+            GPIO reading the ADS131M08 DOUT pin. -1 means not configured.
+
+    config LBR_STRESS_ADC_CS_GPIO
+        int "ADS131M08 CS GPIO"
+        range -1 48
+        default -1
+        help
+            GPIO driving the ADS131M08 CS pin (active low). -1 means not
+            configured.
+
+    config LBR_STRESS_ADC_DRDY_GPIO
+        int "ADS131M08 DRDY GPIO (-1 = not wired)"
+        range -1 48
+        default -1
+        help
+            Optional. GPIO reading the ADS131M08 DRDY pin (push-pull, low
+            while a conversion waits). When wired, a high DRDY at a sample
+            means no new conversion and the channels read NO_DATA. Without
+            it the driver uses the STATUS register's DRDY bits instead.
+
+    config LBR_STRESS_ADC_SYNC_RST_GPIO
+        int "ADS131M08 SYNC/RESET GPIO (-1 = not wired)"
+        range -1 48
+        default -1
+        help
+            Optional. GPIO driving the ADS131M08 SYNC/RESET pin (active low).
+            When wired, every start holds it low for 1 ms (a hardware reset)
+            before the RESET command; it idles high. When not wired, the pin
+            must be tied high on the board.
+
+    choice LBR_STRESS_ADC_GAIN_CHOICE
+        prompt "PGA gain"
+        default LBR_STRESS_ADC_GAIN_32
+        help
+            ADS131M08 PGA gain, the same on every channel. Full scale is
+            +/-1.2 V / gain with the internal reference: +/-37.5 mV at 32,
+            which a quarter bridge at 3.3 V excitation and gauge factor 2
+            reaches at about +/-22700 microstrain. Gains of 8 and above
+            need both inputs of each channel between AGND - 1.3 V and
+            AVDD - 1.8 V (1.5 V at AVDD = 3.3 V; datasheet 6.3): check the
+            bridge's common-mode voltage against that.
+
+        config LBR_STRESS_ADC_GAIN_1
+            bool "1 (+/-1.2 V)"
+        config LBR_STRESS_ADC_GAIN_2
+            bool "2 (+/-600 mV)"
+        config LBR_STRESS_ADC_GAIN_4
+            bool "4 (+/-300 mV)"
+        config LBR_STRESS_ADC_GAIN_8
+            bool "8 (+/-150 mV)"
+        config LBR_STRESS_ADC_GAIN_16
+            bool "16 (+/-75 mV)"
+        config LBR_STRESS_ADC_GAIN_32
+            bool "32 (+/-37.5 mV)"
+        config LBR_STRESS_ADC_GAIN_64
+            bool "64 (+/-18.75 mV)"
+        config LBR_STRESS_ADC_GAIN_128
+            bool "128 (+/-9.375 mV)"
+    endchoice
+
+    config LBR_STRESS_ADC_GAIN
+        int
+        default 1 if LBR_STRESS_ADC_GAIN_1
+        default 2 if LBR_STRESS_ADC_GAIN_2
+        default 4 if LBR_STRESS_ADC_GAIN_4
+        default 8 if LBR_STRESS_ADC_GAIN_8
+        default 16 if LBR_STRESS_ADC_GAIN_16
+        default 32 if LBR_STRESS_ADC_GAIN_32
+        default 64 if LBR_STRESS_ADC_GAIN_64
+        default 128 if LBR_STRESS_ADC_GAIN_128
+
+    choice LBR_STRESS_BRIDGE_CHOICE
+        prompt "Bridge type"
+        default LBR_STRESS_BRIDGE_QUARTER
+        help
+            How each gauge is wired; sets k in
+            microstrain = 1e6 x k x Vr / GF (Vr = bridge output / excitation).
+
+        config LBR_STRESS_BRIDGE_QUARTER
+            bool "Quarter bridge (one gauge, completion resistors), k = 4"
+        config LBR_STRESS_BRIDGE_HALF
+            bool "Half bridge (two active gauges), k = 2"
+        config LBR_STRESS_BRIDGE_FULL
+            bool "Full bridge (four active gauges), k = 1"
+    endchoice
+
+    config LBR_STRESS_BRIDGE_K
+        int
+        default 4 if LBR_STRESS_BRIDGE_QUARTER
+        default 2 if LBR_STRESS_BRIDGE_HALF
+        default 1 if LBR_STRESS_BRIDGE_FULL
+
+    config LBR_STRESS_EXCITATION_MV
+        int "Bridge excitation (mV)"
+        range 100 5000
+        default 3300
+        help
+            The voltage across each bridge. Measure it on the board and
+            enter it: strain scales directly with it. Recorded in every
+            session.
+
+    config LBR_STRESS_GAUGE_FACTOR_X1000
+        int "Gauge factor x 1000"
+        range 500 5000
+        default 2000
+        help
+            The gauges' gauge factor from their data sheet, times 1000
+            (2.000 -> 2000; 2.13 -> 2130). Recorded in every session.
+
+    config LBR_STRESS_ZERO_UV
+        string "Zero offsets (uV, 8 comma-separated)"
+        default ""
+        help
+            Each channel's input-referred bridge output with the part
+            unloaded, in microvolts, channels 1..8, for example
+            "120.5,-33,0,12,8,-7.25,40,3". Empty means not zeroed: the
+            values still go out (relative to 0 V) and the heartbeat shows
+            the slot uncalibrated. To find a channel's zero from its
+            unzeroed reading with no load:
+            zero_uv = microstrain x excitation_mV x GF / (1000 x k).
+            A malformed setting puts the node in CONFIG_INVALID. Recorded
+            in every session.
+
+endmenu
