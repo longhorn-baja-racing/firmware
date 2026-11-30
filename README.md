@@ -249,9 +249,9 @@ Each node will minimally need:
 | --- | --- | --- |
 | CAN TX / RX | TWAI | To external CAN transceiver; GPIO **TBD** per node |
 | Sensor bus(es) | I2C / SPI / analog | Depends on the node's sensors; **TBD** |
-| microSD (Central, and local-logging nodes) | SPI / SDMMC | **TBD** |
-| LoRa radio (Central) | SPI (+ control lines) | e.g. SX127x/RFM95 class module; **TBD** |
-| GPS receiver (Central) | UART, NMEA 0183 | any module; **TBD** |
+| microSD (Central, and local-logging nodes) | SPI (the ESP32-C5 has no SDMMC host) | **TBD** |
+| LoRa radio (Central) | SPI (+ control lines) | SX1262 (an SX127x is also supported); pins **TBD** |
+| GPS receiver (Central) | UART, NMEA 0183 | u-blox MAX-M10S; pins **TBD** |
 | WiFi (Central, cockpit) | ESP32-C5 radio, 5 GHz | 2.4 GHz fallback by menuconfig |
 
 Electrical voltage levels, transceiver choice, pull-ups, bus termination, card-detect,
@@ -340,7 +340,7 @@ ESP-IDF, with Espressif's installer (EIM) or by hand:
 
 ```sh
 git clone -b v6.1 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-v6.1
-~/esp/esp-idf-v6.1/install.sh esp32
+~/esp/esp-idf-v6.1/install.sh esp32c5,esp32s3   # the car (C5), the pit receiver and bench board (S3)
 . ~/esp/esp-idf-v6.1/export.sh        # in every new shell before using idf.py
 ```
 
@@ -422,7 +422,7 @@ supports the classic ESP32) is set in its `sdkconfig.defaults`. With ESP-IDF exp
 ```sh
 cd car/nodes/central
 idf.py build                             # first build picks the node's chip
-idf.py -p /dev/ttyUSB0 flash monitor     # COM3 on Windows; Ctrl+] leaves the monitor
+idf.py -p /dev/ttyACM0 flash monitor     # C5 boards: built-in USB; COM3 on Windows; Ctrl+] leaves
 idf.py menuconfig                        # LBR menus: pins, CAN, SD, inputs, links, bench options
 ```
 
@@ -453,9 +453,9 @@ cockpit) is a separate checklist: follow [`docs/deploying.md`](docs/deploying.md
 ### 5. Bench tools (real Central)
 
 ```sh
-python3 dev/tools/lbr_decode.py serial /dev/ttyUSB0                     # live view over USB (pip install pyserial)
-python3 dev/tools/lbr_decode.py serial /dev/ttyUSB0 --cmd LIST          # session files on the SD card
-python3 dev/tools/lbr_decode.py serial /dev/ttyUSB0 --cmd "DUMP 00000012.lbrlog" --out run.lbrlog
+python3 dev/tools/lbr_decode.py serial /dev/ttyACM0                     # live view over USB (pip install pyserial)
+python3 dev/tools/lbr_decode.py serial /dev/ttyACM0 --cmd LIST          # session files on the SD card
+python3 dev/tools/lbr_decode.py serial /dev/ttyACM0 --cmd "DUMP 00000012.lbrlog" --out run.lbrlog
 python3 dev/tools/lbr_decode.py log run.lbrlog                             # decode a session log
 python3 dev/tools/lbr_decode.py csv run.lbrlog                             # export it to run.csv
 ```
