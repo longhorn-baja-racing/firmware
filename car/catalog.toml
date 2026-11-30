@@ -77,7 +77,7 @@ slots = [
 [node.driver_input]
 id = 3
 board = "ESP32-C5-WROOM-1-N8R8"
-about = "Driver Input Controller (the cockpit PCB on CAN): brake pedal, gas pedal, steering angle"
+about = "Driver Input Controller (the Driver Inputs PCB on CAN): brake pedal, gas pedal, steering angle"
 slots = [{ name = "inputs", input = "io", hint = "adc inputs (pedal potentiometers, the AS5600's analog output)" }]
 
 [node.stress]
@@ -102,51 +102,51 @@ slots = [
 [node.corner_fl]
 id = 7
 board = "ESP32-C5-WROOM-1-N8R8"
-about = "FL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
+about = "FL wheel hub: suspension IMU, wheel speed, brake temperature"
 app = "corner"
 slots = [
   "imu",
-  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor)" },
   { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
 ]
 
 [node.corner_fr]
 id = 8
 board = "ESP32-C5-WROOM-1-N8R8"
-about = "FR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
+about = "FR wheel hub: suspension IMU, wheel speed, brake temperature"
 app = "corner"
 slots = [
   "imu",
-  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor)" },
   { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
 ]
 
 [node.corner_bl]
 id = 9
 board = "ESP32-C5-WROOM-1-N8R8"
-about = "BL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
+about = "BL wheel hub: suspension IMU, wheel speed, brake temperature"
 app = "corner"
 slots = [
   "imu",
-  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor)" },
   { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
 ]
 
 [node.corner_br]
 id = 10
 board = "ESP32-C5-WROOM-1-N8R8"
-about = "BR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature"
+about = "BR wheel hub: suspension IMU, wheel speed, brake temperature"
 app = "corner"
 slots = [
   "imu",
-  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor) and an adc input (shock linear potentiometer)" },
+  { name = "wheel", input = "io", hint = "a pulse input (wheel speed hall sensor)" },
   { name = "brake", hint = "an MLX90614 IR thermometer part driver" },
 ]
 
 [node.cockpit]
 id = 11
 board = "ESP32-C5-WROOM-1-N8R8"
-about = "Cockpit Controller: the driver's display, over WiFi, own battery"
+about = "Cockpit Controller (the Cockpit PCB): the driver's display, over WiFi, own battery"
 link = "WiFi to the Central"
 role = "cockpit"
 slots = [{ name = "battery", signals = ["COCKPIT_BATTERY"], rate_hz = 1, input = "io", hint = "an adc input behind a divider (ESP32-C5 ADC1: GPIO 1..6), calibrated in percent" }]
@@ -154,7 +154,7 @@ slots = [{ name = "battery", signals = ["COCKPIT_BATTERY"], rate_hz = 1, input =
 [retired]
 node_ids = [1, 4]                                          # imu, temperature
 frame_ids = [0x201, 0x30A, 0x30B, 0x30C, 0x30D, 0x500, 0x501]  # FUEL_LEVEL, CORNER_*_BATTERY, BRAKE_TEMPS, CVT_TEMP (v5)
-signal_ids = [0x0202, 0x0320, 0x0321, 0x0322, 0x0323]      # FUEL_LEVEL, CORNER_*_BATTERY
+signal_ids = [0x0202, 0x0320, 0x0321, 0x0322, 0x0323, 0x0331, 0x0333, 0x0335, 0x0337]  # FUEL_LEVEL, CORNER_*_BATTERY, SHOCK_POS_*
 
 # --- Data frames (DAQ-WIRING.md section 7) -------------------------------------------
 # Scales marked TBD are provisional until the parts are chosen.
@@ -342,7 +342,8 @@ signals = [ # unit quaternion, Q14 (the BNO085's own format); sensor frame to th
   { name = "CHASSIS_QUAT_Z", id = 0x0327, unit = "none", enc = "i16", scale = 0.00006103515625, desc = "Chassis orientation quaternion, z" },
 ]
 
-# Wheel hubs: wheel speed (hall sensor) and shock position (linear potentiometer, 0.1 mm).
+# Wheel hubs: wheel speed (hall sensor). Bytes 2..5 are free: the shock position
+# potentiometers were dropped (2026-11-30), their signal ids are retired.
 
 [[frame]]
 id = 0x310
@@ -352,8 +353,7 @@ slot = "wheel"
 rate_hz = 100
 counter = true
 signals = [
-  { name = "WHEEL_SPEED_FL", id = 0x0330, unit = "rpm",   enc = "u16", desc = "FL wheel speed" },
-  { name = "SHOCK_POS_FL",   id = 0x0331, unit = "meter", enc = "i16", scale = 0.0001, desc = "FL shock position (linear potentiometer)" },
+  { name = "WHEEL_SPEED_FL", id = 0x0330, unit = "rpm", enc = "u16", desc = "FL wheel speed" },
 ]
 
 [[frame]]
@@ -364,8 +364,7 @@ slot = "wheel"
 rate_hz = 100
 counter = true
 signals = [
-  { name = "WHEEL_SPEED_FR", id = 0x0332, unit = "rpm",   enc = "u16", desc = "FR wheel speed" },
-  { name = "SHOCK_POS_FR",   id = 0x0333, unit = "meter", enc = "i16", scale = 0.0001, desc = "FR shock position (linear potentiometer)" },
+  { name = "WHEEL_SPEED_FR", id = 0x0332, unit = "rpm", enc = "u16", desc = "FR wheel speed" },
 ]
 
 [[frame]]
@@ -376,8 +375,7 @@ slot = "wheel"
 rate_hz = 100
 counter = true
 signals = [
-  { name = "WHEEL_SPEED_BL", id = 0x0334, unit = "rpm",   enc = "u16", desc = "BL wheel speed" },
-  { name = "SHOCK_POS_BL",   id = 0x0335, unit = "meter", enc = "i16", scale = 0.0001, desc = "BL shock position (linear potentiometer)" },
+  { name = "WHEEL_SPEED_BL", id = 0x0334, unit = "rpm", enc = "u16", desc = "BL wheel speed" },
 ]
 
 [[frame]]
@@ -388,8 +386,7 @@ slot = "wheel"
 rate_hz = 100
 counter = true
 signals = [
-  { name = "WHEEL_SPEED_BR", id = 0x0336, unit = "rpm",   enc = "u16", desc = "BR wheel speed" },
-  { name = "SHOCK_POS_BR",   id = 0x0337, unit = "meter", enc = "i16", scale = 0.0001, desc = "BR shock position (linear potentiometer)" },
+  { name = "WHEEL_SPEED_BR", id = 0x0336, unit = "rpm", enc = "u16", desc = "BR wheel speed" },
 ]
 
 # Stress: whole microstrain (TBD). Where each sensor sits is session config.

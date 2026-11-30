@@ -26,7 +26,7 @@ Contents:
 | --- | --- | --- | --- |
 | Central Controller | `central` | USB cable to the Central | every deploy |
 | Powertrain Controller | `powertrain` | over CAN, through the Central | every deploy |
-| Driver Input Controller (the cockpit PCB on CAN) | `driver_input` | over CAN | every deploy |
+| Driver Input Controller (the Driver Inputs PCB on CAN) | `driver_input` | over CAN | every deploy |
 | Stress Controller | `stress` | over CAN | every deploy |
 | Wheel hubs FL, FR, BL, BR | `corner_fl`, `corner_fr`, `corner_bl`, `corner_br` | over CAN | every deploy |
 | Cockpit display | `cockpit` | USB cable to the cockpit | only when its firmware changes |

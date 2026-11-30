@@ -29,7 +29,7 @@ signal order, separated by `;`. Empty means not fitted.
 | Entry | Input | Typical sensors |
 | --- | --- | --- |
 | `-` | not fitted | |
-| `adc gpio=1 mv0=310 v0=0 mv1=2980 v1=100` | ADC1 pin, two-point linear calibration | potentiometers (pedals, shock travel), the AS5600's analog output, a battery divider |
+| `adc gpio=1 mv0=310 v0=0 mv1=2980 v1=100` | ADC1 pin, two-point linear calibration | potentiometers (pedals), the AS5600's analog output, a battery divider |
 | `adc gpio=2 curve=ntc r25=10000 beta=3950 rpull=10000 vsup=3300` | NTC thermistor to ground with a pull-up | a thermistor (none on the 2027 car) |
 | `pulse gpio=4 scale=60 stall_ms=1000` | edge-to-edge frequency x `scale` | engine, CVT, or wheel speed (`scale` = 60 / pulses per rev); fuel flow (`scale` = 60000 / pulses per L gives mL/min) |
 | `din gpio=4 active=low pull=up` | debounced switch | a bool signal |
@@ -41,8 +41,7 @@ LBRLib: ADC1 is GPIO 32..39 there and 34..39 have no internal pulls.)
 
 The 2027 car's io slots: powertrain `speeds` (spark plug pickup behind its conditioning circuit,
 CVT hall sensor) and `fuel` (fuel flow pulses); driver_input `inputs` (two pedal pots, the
-AS5600 analog output); each corner's `wheel` (wheel speed hall sensor, then the shock pot, calibrated in meters:
-`v1=0.25` for 250 mm of travel); the cockpit `battery`.
+AS5600 analog output); each corner's `wheel` (wheel speed hall sensor); the cockpit `battery`.
 
 ADC options: `avg=` samples per reading (default 4), `lo=`/`hi=` electrical window in mV (outside
 it the channel reads `SENSOR_FAULT`: open or shorted sensor), `min=`/`max=` physical range

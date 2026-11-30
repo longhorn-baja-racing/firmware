@@ -39,14 +39,14 @@ cockpit (0x0B) is the only node off the bus; it never transmits on CAN.
 | Id | Node | Board | Link | What it does |
 | --- | --- | --- | --- | --- |
 | 0x02 | `powertrain` | ESP32-C5-WROOM-1-N8R8 | CAN | Powertrain Controller: engine speed, CVT speed, CVT temperature, fuel flow |
-| 0x03 | `driver_input` | ESP32-C5-WROOM-1-N8R8 | CAN | Driver Input Controller (the cockpit PCB on CAN): brake pedal, gas pedal, steering angle |
+| 0x03 | `driver_input` | ESP32-C5-WROOM-1-N8R8 | CAN | Driver Input Controller (the Driver Inputs PCB on CAN): brake pedal, gas pedal, steering angle |
 | 0x05 | `stress` | ESP32-C5-WROOM-1-N8R8 | CAN | Stress Controller: strain gauges 1..8 |
 | 0x06 | `central` | ESP32-C5-WROOM-1-N16R8 | CAN, pit/cockpit WiFi access point, LoRa, USB, BLE | Central Controller: logger, time master, chassis IMU, GPS, LoRa, cockpit link |
-| 0x07 | `corner_fl` | ESP32-C5-WROOM-1-N8R8 | CAN | FL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
-| 0x08 | `corner_fr` | ESP32-C5-WROOM-1-N8R8 | CAN | FR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
-| 0x09 | `corner_bl` | ESP32-C5-WROOM-1-N8R8 | CAN | BL wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
-| 0x0A | `corner_br` | ESP32-C5-WROOM-1-N8R8 | CAN | BR wheel hub: suspension IMU, wheel speed, shock travel, brake temperature |
-| 0x0B | `cockpit` | ESP32-C5-WROOM-1-N8R8 | WiFi to the Central | Cockpit Controller: the driver's display, over WiFi, own battery |
+| 0x07 | `corner_fl` | ESP32-C5-WROOM-1-N8R8 | CAN | FL wheel hub: suspension IMU, wheel speed, brake temperature |
+| 0x08 | `corner_fr` | ESP32-C5-WROOM-1-N8R8 | CAN | FR wheel hub: suspension IMU, wheel speed, brake temperature |
+| 0x09 | `corner_bl` | ESP32-C5-WROOM-1-N8R8 | CAN | BL wheel hub: suspension IMU, wheel speed, brake temperature |
+| 0x0A | `corner_br` | ESP32-C5-WROOM-1-N8R8 | CAN | BR wheel hub: suspension IMU, wheel speed, brake temperature |
+| 0x0B | `cockpit` | ESP32-C5-WROOM-1-N8R8 | WiFi to the Central | Cockpit Controller (the Cockpit PCB): the driver's display, over WiFi, own battery |
 <!-- /lbrgen:nodes -->
 
 ## Data frames
@@ -70,10 +70,10 @@ The sender of a data frame is also the node that takes its samples.
 | 0x308 | `IMU_CH_ACCEL` | central | 100 | 8 | 0: IMU_CH_ACCEL_X i16 x 0.01 m/s^2, 2: IMU_CH_ACCEL_Y i16 x 0.01 m/s^2, 4: IMU_CH_ACCEL_Z i16 x 0.01 m/s^2 | 6 |
 | 0x309 | `IMU_CH_GYRO` | central | 100 | 8 | 0: IMU_CH_GYRO_X i16 x 0.001 rad/s, 2: IMU_CH_GYRO_Y i16 x 0.001 rad/s, 4: IMU_CH_GYRO_Z i16 x 0.001 rad/s | 6 |
 | 0x30E | `CHASSIS_ORIENTATION` | central | 100 | 8 | 0: CHASSIS_QUAT_W i16 x 6.10352e-05, 2: CHASSIS_QUAT_X i16 x 6.10352e-05, 4: CHASSIS_QUAT_Y i16 x 6.10352e-05, 6: CHASSIS_QUAT_Z i16 x 6.10352e-05 | - |
-| 0x310 | `WHEEL_FL` | corner_fl | 100 | 8 | 0: WHEEL_SPEED_FL u16 rpm, 2: SHOCK_POS_FL i16 x 0.0001 m | 6 |
-| 0x311 | `WHEEL_FR` | corner_fr | 100 | 8 | 0: WHEEL_SPEED_FR u16 rpm, 2: SHOCK_POS_FR i16 x 0.0001 m | 6 |
-| 0x312 | `WHEEL_BL` | corner_bl | 100 | 8 | 0: WHEEL_SPEED_BL u16 rpm, 2: SHOCK_POS_BL i16 x 0.0001 m | 6 |
-| 0x313 | `WHEEL_BR` | corner_br | 100 | 8 | 0: WHEEL_SPEED_BR u16 rpm, 2: SHOCK_POS_BR i16 x 0.0001 m | 6 |
+| 0x310 | `WHEEL_FL` | corner_fl | 100 | 8 | 0: WHEEL_SPEED_FL u16 rpm | 6 |
+| 0x311 | `WHEEL_FR` | corner_fr | 100 | 8 | 0: WHEEL_SPEED_FR u16 rpm | 6 |
+| 0x312 | `WHEEL_BL` | corner_bl | 100 | 8 | 0: WHEEL_SPEED_BL u16 rpm | 6 |
+| 0x313 | `WHEEL_BR` | corner_br | 100 | 8 | 0: WHEEL_SPEED_BR u16 rpm | 6 |
 | 0x400 | `STRESS_1_3` | stress | 100 | 8 | 0: STRESS_1 i16 ue, 2: STRESS_2 i16 ue, 4: STRESS_3 i16 ue | 6 |
 | 0x401 | `STRESS_4_6` | stress | 100 | 8 | 0: STRESS_4 i16 ue, 2: STRESS_5 i16 ue, 4: STRESS_6 i16 ue | 6 |
 | 0x402 | `STRESS_7_8` | stress | 100 | 8 | 0: STRESS_7 i16 ue, 2: STRESS_8 i16 ue | 6 |
@@ -218,7 +218,7 @@ rates, which `lbr_node_config_validate` enforces at boot. The host tests check t
 against a **system ceiling of 50 %** (DAQ-WIRING.md).
 
 The bus runs classic CAN at **1 Mbit/s** (`CONFIG_LBR_CAN_BITRATE`, protocol v6). The 2027 layout
-adds wheel speed and shock travel at 100 Hz on every hub, which would be about 60 % of 500 kbit/s,
+adds an IMU and wheel speed at 100 Hz on every hub, which would be about 60 % of 500 kbit/s,
 over the ceiling. From `test_plans`:
 
 | Node | Load | Share of 1 Mbit/s |
@@ -238,7 +238,8 @@ sends classic frames only: FD would be a protocol change.
 Retired ids (a log may hold them; `[retired]` in `car/catalog.toml` keeps them from being
 reused): nodes 1 (`imu`) and 4 (`temperature`); frames 0x201 (`FUEL_LEVEL`), 0x30A..0x30D (wheel
 hub batteries), 0x500 (`BRAKE_TEMPS`), 0x501 (`CVT_TEMP` from `temperature`); signals 0x0202
-(`FUEL_LEVEL`) and 0x0320..0x0323 (`CORNER_*_BATTERY`). Their event, heartbeat, and health ids
+(`FUEL_LEVEL`), 0x0320..0x0323 (`CORNER_*_BATTERY`), and 0x0331, 0x0333, 0x0335, 0x0337
+(`SHOCK_POS_*`: the shock pots were dropped, 2026-11-30; bytes 2..5 of 0x310..0x313 are now unused). Their event, heartbeat, and health ids
 (0x021, 0x024, 0x701, 0x704, ...) stay unused.
 
 Every node's TX queue is 64 frames (`CONFIG_LBR_CAN_TX_QUEUE_LEN`): the worst-case burst (every

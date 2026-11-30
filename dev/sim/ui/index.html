@@ -156,7 +156,7 @@ const TRUNK = [[95, 120], [320, 110], [545, 120], [470, 300], [340, 470], [200, 
                [340, 720], [95, 895], [545, 895]];
 const NODES = {
   corner_fl:    {x: 95,  y: 120, tap: 0, label: "corner_fl", where: "FL wheel hub, CAN node 7, chain end"},
-  driver_input: {x: 320, y: 110, tap: 1, label: "driver_input", where: "pedal box (the cockpit PCB), CAN node 3"},
+  driver_input: {x: 320, y: 110, tap: 1, label: "driver_input", where: "pedal box (the Driver Inputs PCB), CAN node 3"},
   corner_fr:    {x: 545, y: 120, tap: 2, label: "corner_fr", where: "FR wheel hub, CAN node 8"},
   central:      {x: 340, y: 470, tap: 4, label: "central", where: "logger, time master, LoRa, GPS, chassis IMU; CAN node 6"},
   stress:       {x: 200, y: 640, tap: 5, label: "stress", where: "frame, CAN node 5"},
@@ -196,7 +196,7 @@ for (const c of ["FL", "FR", "BL", "BR"]) {
   SENSORS.push({id: "imu_" + c, x: n.x, y: front ? 235 : 795, node: "corner_" + c.toLowerCase(),
     label: "IMU " + c, sigs: ["ACCEL_X", "ACCEL_Y", "ACCEL_Z", "GYRO_X", "GYRO_Y", "GYRO_Z"].map((a) => "IMU_" + c + "_" + a)});
   SENSORS.push({id: "wheel_" + c, x: n.x, y: front ? 290 : 740, node: "corner_" + c.toLowerCase(),
-    label: "wheel + shock " + c, sigs: ["WHEEL_SPEED_" + c, "SHOCK_POS_" + c]});
+    label: "wheel speed " + c, sigs: ["WHEEL_SPEED_" + c]});
   SENSORS.push({id: "t_" + c.toLowerCase(), x: n.x + (n.x < 320 ? 55 : -55), y: front ? 290 : 740,
     node: "corner_" + c.toLowerCase(), label: "brake temp " + c, sigs: ["TEMP_BRAKE_" + c]});
 }

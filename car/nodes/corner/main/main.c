@@ -6,13 +6,13 @@
 
 /*
  * Wheel hub node (wheel PCB, ESP32-C5-WROOM-1-N8R8, CAN nodes 7..10): the
- * suspension IMU, wheel speed, shock travel, and brake temperature. Powered
+ * suspension IMU, wheel speed, and brake temperature. Powered
  * from the CAN harness. The same firmware runs on all four;
  * CONFIG_LBR_CORNER_POSITION picks the plan.
  *
  * Everything is the shared node runtime (lbrlib/components/lbr_node); the slots
  * the catalog marks input = "io" bind from menuconfig (main/Kconfig): wheel
- * speed (pulse) and shock position (adc). The part drivers bound here take
+ * speed (pulse). The part drivers bound here take
  * their pins from menuconfig too (main/Kconfig.projbuild, "LBR corner node"):
  * the suspension IMU (ISM330DHCX, SPI) and the brake IR thermometer
  * (MLX90614, I2C/SMBus). A part whose pins are unset reports SENSOR_FAULT.

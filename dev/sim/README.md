@@ -119,7 +119,7 @@ build-dev/sim/lbr_sim --seed 7 --duration 30                       # just run, p
 | --- | --- |
 | `nominal` | boot, CAN sync on all eight CAN nodes, all nodes RUN, bus load under 50 % at 1 Mbit/s, no drops, log integrity, links, GPS and cockpit, every new 2027 signal |
 | `sensor_faults` | unplugged part (retry and recovery: a brake IR thermometer, the chassis IMU on the Central), open circuit, out of range (input and CAN field), the Central's GPS going quiet, a wheel hub IMU failing |
-| `wheel_hubs` | wheel speed, shock position, and brake temperature from every hub, a hub off the bus and back, an open shock pot |
+| `wheel_hubs` | wheel speed and brake temperature from every hub, a hub off the bus and back, an open brake IR thermometer |
 | `node_missing` | a board that never comes up (the powertrain), reported missing, then found |
 | `car_logic` | derived outputs (CVT ratio, fuel used, overheat alarms) and their reasons when inputs are gone |
 | `can_faults` | unplugged CAN cable (node lost / found), bus-off recovery, a wheel hub off the bus, noisy bus |
