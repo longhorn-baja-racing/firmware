@@ -51,6 +51,12 @@ add_test(NAME replay_of_replay
                  replay_of_replay "${CMAKE_CURRENT_BINARY_DIR}/runs/car_logic/00000001.lbrlog"
                  "${CMAKE_CURRENT_BINARY_DIR}/runs/car_logic/replayed.lbrlog")
 set_tests_properties(replay_of_replay PROPERTIES FIXTURES_REQUIRED simlog_car_logic)
+# ... and it never writes its output over its input (same path, a link to it).
+add_test(NAME replay_own_input
+         COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/tests/replay_own_input.sh" $<TARGET_FILE:lbr_replay>
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/car_logic/00000001.lbrlog"
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/replay_own_input")
+set_tests_properties(replay_own_input PROPERTIES FIXTURES_REQUIRED simlog_car_logic)
 
 # `set` refuses values an input cannot read (a negative, NaN, or infinite rate on
 # a pulse pickup; a non-number) and lets a digital part return garbage (NaN,
