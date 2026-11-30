@@ -104,6 +104,45 @@ static void h_gw_lock(void *ctx, lbr_gw_lock_t which)
     (void)which; /* single-threaded simulation */
 }
 
+static size_t h_gw_keep_load(void *ctx, const char *task, uint8_t *buf, size_t cap)
+{
+    hal_ctx_t *c = ctx;
+    for (size_t i = 0; i < LBR_LOGIC_MAX_TASKS; i++) {
+        const sim_keep_t *k = &c->s->keep[i];
+        if (k->len > 0 && k->len <= cap && strcmp(k->task, task) == 0) {
+            memcpy(buf, k->data, k->len);
+            sim_trace(c->s, c->n, "nvs.read", "lbr_logic/%s: %u bytes", task, (unsigned)k->len);
+            return k->len;
+        }
+    }
+    return 0;
+}
+
+static bool h_gw_keep_save(void *ctx, const char *task, const uint8_t *buf, size_t len)
+{
+    hal_ctx_t  *c    = ctx;
+    sim_keep_t *free = NULL;
+    for (size_t i = 0; i < LBR_LOGIC_MAX_TASKS; i++) {
+        sim_keep_t *k = &c->s->keep[i];
+        if (k->len > 0 && strcmp(k->task, task) == 0) {
+            free = k;
+            break;
+        }
+        if (k->len == 0 && free == NULL) {
+            free = k;
+        }
+    }
+    if (free == NULL || len == 0 || len > sizeof free->data || strlen(task) >= sizeof free->task) {
+        return false;
+    }
+    snprintf(free->task, sizeof free->task, "%s", task);
+    memcpy(free->data, buf, len);
+    free->len = len;
+    c->s->keep_writes++;
+    sim_trace(c->s, c->n, "nvs.write", "lbr_logic/%s: %u bytes", task, (unsigned)len);
+    return true;
+}
+
 static bool h_wifi_send(void *ctx, const uint8_t *pkt, size_t len)
 {
     hal_ctx_t *c = ctx;
@@ -141,6 +180,8 @@ const lbr_gw_hal_t k_gw_hal = {
     .lock            = h_gw_lock,
     .unlock          = h_gw_lock,
     .log             = h_log,
+    .keep_load       = h_gw_keep_load,
+    .keep_save       = h_gw_keep_save,
 };
 
 /* ------------------------------------------------------------------------ */

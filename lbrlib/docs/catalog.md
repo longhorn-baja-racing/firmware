@@ -101,7 +101,7 @@ Each signal:
 | `name` | UPPER_CASE; becomes `LBR_SIG_<NAME>` and what `lbr_get(c, NAME)` reads |
 | `id` | 16-bit signal id, unique; never renumber or reuse one |
 | `type` | `f32` (default), `i32`, `u32`, `bool`, `status` |
-| `unit` | `none m_per_s2 rad_per_s deg_c rpm m_per_s percent deg_e7 meter degree count microstrain unix_s bitmask ml_per_min` |
+| `unit` | `none m_per_s2 rad_per_s deg_c rpm m_per_s percent deg_e7 meter degree count microstrain unix_s bitmask ml_per_min ml km_per_h` |
 | `enc` | how it travels: `i16 u16 u8 i32 u32` |
 | `scale` | physical value = raw x scale (`f32` signals only; default 1) |
 | `desc` | one line, ASCII |

@@ -90,6 +90,22 @@ void lbr_replay_record(lbr_replay_t *r, uint8_t type, const uint8_t *payload, si
         r->frames++;
         return;
     }
+    if (type == LBR_REC_KEEP) {
+        /* State the Central restored at boot, or a reset it ran, at this
+         * point of the run: do the same. */
+        lbr_keep_rec_t k;
+        if (!lbr_keep_decode(payload, len, &k)) {
+            r->bad_records++;
+            return;
+        }
+        if (k.kind == LBR_KEEP_RESTORED) {
+            (void)lbr_logic_keep_offer(&r->logic, k.task, k.data, k.len);
+        } else {
+            (void)lbr_logic_reset(&r->logic, k.task, k.t_us, &r->nodes);
+        }
+        r->keeps++;
+        return;
+    }
     if (type != LBR_REC_TICK) {
         return;
     }

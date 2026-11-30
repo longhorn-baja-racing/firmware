@@ -459,6 +459,21 @@ int sim_command(sim_t *s, const char *line)
     if (strcmp(c, "expect") == 0) {
         return cmd_expect(s, tok, nt, line);
     }
+    if (strcmp(c, "logic") == 0) {
+        /* A car logic command, as USB "LOGIC ..." sends it: logic RESET fuel. */
+        if (nt < 3 || !s->nodes[GW].booted) {
+            return err(s, "usage: logic RESET <task> (with the Central on)");
+        }
+        char cmd[64], reply[96];
+        snprintf(cmd, sizeof cmd, "%s %s", tok[1], tok[2]);
+        lbr_gw_core_logic_command(s->gw.core, cmd, reply, sizeof reply);
+        if (strncmp(reply, "OK", 2) != 0) {
+            return err(s, "%s", reply);
+        }
+        sim_note(s, "central: %s", reply);
+        ok_reply(s, line);
+        return 0;
+    }
     if (strcmp(c, "trace") == 0) {
         if (nt < 2) {
             return err(s, "usage: trace <node|all|none>");

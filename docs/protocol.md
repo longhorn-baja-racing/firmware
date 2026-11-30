@@ -52,6 +52,30 @@ each field `signal u16, offset u8, encoding index u8, scale f32 bits`, and `name
 in heartbeats (page 2) and every session record, so a node or decoder built against a different
 catalog or frame table is detected.
 
+**Units** are numbered; the number travels in the catalog and in `KEY` records, the text is
+what a reader shows. The list is append-only (adding a unit keeps the protocol version): a reader
+that meets a number it does not know shows the number, never guesses.
+
+| Code | Name (catalog.toml) | Text |
+| ---: | --- | --- |
+| 0 | `none` | (empty) |
+| 1 | `m_per_s2` | `m/s^2` |
+| 2 | `rad_per_s` | `rad/s` |
+| 3 | `deg_c` | `degC` |
+| 4 | `rpm` | `rpm` |
+| 5 | `m_per_s` | `m/s` |
+| 6 | `percent` | `%` |
+| 7 | `deg_e7` | `deg*1e-7` |
+| 8 | `meter` | `m` |
+| 9 | `degree` | `deg` |
+| 10 | `count` | `count` |
+| 11 | `microstrain` | `ue` |
+| 12 | `unix_s` | `unix_s` |
+| 13 | `bitmask` | `bitmask` |
+| 14 | `ml_per_min` | `mL/min` |
+| 15 | `ml` | `mL` (added 2026-11-30, protocol 6) |
+| 16 | `km_per_h` | `km/h` (added 2026-11-30, protocol 6) |
+
 Values are **sensor-frame**: per-node mounting transforms (each corner IMU, the chassis IMU) are
 session metadata applied by the dashboard. Signals whose physical location varies (`STRESS_n`)
 get their meaning from the session config.
@@ -144,6 +168,7 @@ crc32  := CRC-32/IEEE over type, flags, len, payload
 | 0x20 | `KEY` | car logic output name; see "Car logic outputs" |
 | 0x21 | `VALUE` | one car logic output value; see "Car logic outputs" |
 | 0x22 | `TICK` | when the Central's logic and heartbeat ran; see "Replay" |
+| 0x23 | `KEEP` | car logic state restored at boot, or a task reset by command; see "Replay" |
 
 `SESSION` payload: `format_version u16, protocol_version u16, fw_version u32, catalog_hash u32,
 config_crc u32, node_id u8, reset_reason u8, reserved u16, boot_count u32, start_time_us u64`,
@@ -207,6 +232,17 @@ the logic or the node check runs:
 | `kind u8` | 0 `START` (the Central started listening; first, once per boot), 1 `LOGIC` (a car logic tick, 100 Hz; the outputs it produced follow it), 2 `HEARTBEAT` (the 1 Hz check that marks nodes lost or missing) |
 | `can_up u8` | `START`: CAN came up |
 | `node_timeout_ms u16` | `START`: silence after which a node is lost |
+
+Car logic state that survives a restart of the Central (the fuel used since the refuel, kept in
+its flash) and the `LOGIC RESET <task>` command are logged as `KEEP` records, so a replay
+restores and resets exactly as the Central did:
+
+| Field | |
+| --- | --- |
+| `t_us u64` | shared time |
+| `kind u8` | 0 `RESTORED` (the task's saved state, read back at this boot, before the first logic tick), 1 `RESET` (the task was reset by command; it applies before the next logic tick) |
+| `name_len u8`, `task[name_len]` | the task's name (ASCII, at most 15 bytes) |
+| `data[len - 10 - name_len]` | `RESTORED`: the state bytes (at most 32; opaque, the task's own struct) |
 
 Replayed outputs are written as `Replay/<key>` with `key_id | 0x8000`.
 
@@ -323,7 +359,16 @@ The cockpit keeps no shared clock: it only shows ages. After a receive timeout, 
 older than its window (the sender restarted its count), a receiver restarts its window and counts
 the packets the old one still held unseen as lost.
 
-USB host commands, one per line: `STAT`, `LIST`, `DUMP <name> [offset]`.
+USB host commands, one per line: `STAT`, `LIST`, `DUMP <name> [offset]`, `UPD ...` (firmware
+update relay, [`can-ids.md`](can-ids.md)), and `LOGIC RESET <task>`. The WiFi link answers the
+same questions over HTTP (`GET /status`, `GET /logs`, `POST /logic` with the body
+`RESET <task>`).
+
+`LOGIC RESET fuel` zeroes the fuel used at a refuel: `Fuel/UsedMl` restarts at 0 and
+`Fuel/UsedComplete` at 1. The total otherwise survives a reboot or power cycle of the Central
+(saved to its flash every 5 s), and after such a restart `Fuel/UsedComplete` is 0, because the
+fuel burned while the Central was down was not counted. The reply is one TEXT line, `OK fuel
+reset` or `ERR ...`.
 
 ## Time base
 

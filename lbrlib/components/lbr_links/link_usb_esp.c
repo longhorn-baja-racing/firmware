@@ -331,6 +331,10 @@ static void handle_line(char *line)
         s_hooks.update(arg, reply, sizeof reply);
         atomic_store(&s_quiet_until, lbr_time_now_us() + UPD_QUIET_US);
         reply_text(reply);
+    } else if (strcmp(line, "LOGIC") == 0 && arg != NULL && s_hooks.logic != NULL) {
+        static char reply[96];
+        s_hooks.logic(arg, reply, sizeof reply);
+        reply_text(reply);
     } else if (strcmp(line, "DUMP") == 0 && arg != NULL) {
         char    *off  = strchr(arg, ' ');
         uint32_t from = 0;
@@ -340,7 +344,8 @@ static void handle_line(char *line)
         }
         do_dump(arg, from);
     } else {
-        reply_text("ERR unknown command (STAT, LIST, DUMP <name> [offset], UPD ...)");
+        reply_text("ERR unknown command (STAT, LIST, DUMP <name> [offset], UPD ..., LOGIC RESET "
+                   "<task>)");
     }
 }
 

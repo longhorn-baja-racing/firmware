@@ -205,6 +205,14 @@ typedef struct {
     uint16_t              last_lora_records;
 } sim_gw_t;
 
+/* The Central's flash (NVS) for car logic state: survives reboots and power
+ * cycles, like the real one. */
+typedef struct {
+    char    task[LBR_LOGIC_NAME_MAX + 1];
+    uint8_t data[LBR_LOGIC_KEEP_MAX];
+    size_t  len;
+} sim_keep_t;
+
 /* ------------------------------------------------------------------------ */
 /* Vehicle model                                                             */
 
@@ -259,6 +267,8 @@ struct sim {
     sim_node_t  nodes[SIM_MAX_NODES];
     int         n_nodes;
     sim_gw_t    gw;
+    sim_keep_t  keep[LBR_LOGIC_MAX_TASKS];
+    uint32_t    keep_writes; /* flash writes of car logic state */
     sim_bus_t   bus;
     sim_world_t world;
 

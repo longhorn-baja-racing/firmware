@@ -31,6 +31,7 @@
  *       GET  /logs/<name>   download a session file
  *       GET  /config        runtime config text
  *       POST /config        validate + store (applies at next session start)
+ *       POST /logic         a car logic command, e.g. body "RESET fuel"
  *       POST /ota           firmware image; requires "X-LBR-Confirm: reboot"
  *                           because a successful update restarts the Central
  *                           and ends the current session.
@@ -195,6 +196,29 @@ static esp_err_t h_config_put(httpd_req_t *req)
     return httpd_resp_sendstr(req, "ok: stored, applies at the next session start\n");
 }
 
+static esp_err_t h_logic(httpd_req_t *req)
+{
+    char body[64];
+    char reply[96] = "ERR car logic commands unavailable";
+    if (read_body(req, body, sizeof body) < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large or truncated");
+    }
+    for (char *p = body; *p != '\0'; p++) {
+        if (*p == '\r' || *p == '\n') {
+            *p = '\0';
+            break;
+        }
+    }
+    if (s_hooks.logic != NULL) {
+        s_hooks.logic(body, reply, sizeof reply);
+    }
+    if (strncmp(reply, "OK", 2) != 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, reply);
+    }
+    strncat(reply, "\n", sizeof reply - strlen(reply) - 1);
+    return httpd_resp_sendstr(req, reply);
+}
+
 static void list_cb(const char *name, uint32_t size, void *ctx)
 {
     httpd_req_t *req = ctx;
@@ -304,6 +328,7 @@ static bool start_http(void)
         {.uri = "/status", .method = HTTP_GET, .handler = h_status},
         {.uri = "/config", .method = HTTP_GET, .handler = h_config_get},
         {.uri = "/config", .method = HTTP_POST, .handler = h_config_put},
+        {.uri = "/logic", .method = HTTP_POST, .handler = h_logic},
         {.uri = "/logs", .method = HTTP_GET, .handler = h_logs},
         {.uri = "/logs/*", .method = HTTP_GET, .handler = h_log_file},
         {.uri = "/ota", .method = HTTP_POST, .handler = h_ota},

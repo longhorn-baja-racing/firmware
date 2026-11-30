@@ -16,6 +16,7 @@ struct lbr_cycle {
     const lbr_node_table_t *nodes;
     uint64_t                now_us;
     float                   dt_s;
+    size_t                  task; /* index in l->tasks */
 };
 
 /* A value older than this many of its frame periods reads STALE. */
@@ -48,6 +49,17 @@ int lbr_logic_check(const lbr_task *const *tasks, size_t n_tasks, char *err, siz
         const lbr_task *t = tasks[i];
         if (t == NULL || t->name == NULL || t->periodic == NULL) {
             return fail(err, err_len, "task %u has no name or no periodic function", (unsigned)i);
+        }
+        size_t name_len = strlen(t->name);
+        if (name_len == 0 || name_len > LBR_LOGIC_NAME_MAX) {
+            return fail(err, err_len, "task %s: name longer than %u characters", t->name,
+                        LBR_LOGIC_NAME_MAX);
+        }
+        for (size_t k = 0; k < name_len; k++) {
+            if (t->name[k] <= 0x20 || t->name[k] > 0x7E) {
+                return fail(err, err_len, "task %u: name must be printable ASCII, no spaces",
+                            (unsigned)i);
+            }
         }
         if (t->rate_hz == 0 || t->rate_hz > LBR_LOGIC_TICK_HZ ||
             LBR_LOGIC_TICK_HZ % t->rate_hz != 0) {
@@ -324,6 +336,139 @@ void lbr_logic_announce(lbr_logic_t *l)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Kept state                                                                */
+
+bool lbr_restore(lbr_cycle *c, void *buf, size_t len)
+{
+    if (c == NULL || buf == NULL || c->task >= c->l->n_tasks) {
+        return false;
+    }
+    const lbr_logic_keep_t *k = &c->l->keep[c->task];
+    if (k->len == 0 || k->len != len) {
+        return false; /* nothing saved, or saved by a different struct */
+    }
+    memcpy(buf, k->data, len);
+    return true;
+}
+
+void lbr_save(lbr_cycle *c, const void *buf, size_t len)
+{
+    if (c == NULL || c->task >= c->l->n_tasks) {
+        return;
+    }
+    if (buf == NULL || len == 0 || len > LBR_LOGIC_KEEP_MAX) {
+        c->l->keep_refused++;
+        return;
+    }
+    lbr_logic_keep_t *k = &c->l->keep[c->task];
+    if (k->len != len || memcmp(k->data, buf, len) != 0) {
+        memcpy(k->data, buf, len);
+        k->len   = (uint8_t)len;
+        k->dirty = true;
+    }
+}
+
+static size_t task_index(const lbr_logic_t *l, const char *task)
+{
+    for (size_t i = 0; task != NULL && i < l->n_tasks; i++) {
+        if (strcmp(l->tasks[i]->name, task) == 0) {
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
+bool lbr_logic_keep_offer(lbr_logic_t *l, const char *task, const uint8_t *data, size_t len)
+{
+    size_t i = task_index(l, task);
+    if (i == SIZE_MAX || data == NULL || len == 0 || len > LBR_LOGIC_KEEP_MAX) {
+        return false;
+    }
+    memcpy(l->keep[i].data, data, len);
+    l->keep[i].len   = (uint8_t)len;
+    l->keep[i].dirty = false; /* that is what flash holds */
+    return true;
+}
+
+bool lbr_logic_keep_take(lbr_logic_t *l, size_t i, uint8_t *data, size_t *len)
+{
+    if (i >= l->n_tasks || !l->keep[i].dirty) {
+        return false;
+    }
+    memcpy(data, l->keep[i].data, l->keep[i].len);
+    *len             = l->keep[i].len;
+    l->keep[i].dirty = false;
+    return true;
+}
+
+static void start_task(lbr_logic_t *l, size_t i, lbr_cycle *c)
+{
+    if (!l->started[i]) {
+        l->started[i] = true;
+        if (l->tasks[i]->init != NULL) {
+            l->tasks[i]->init(c);
+        }
+    }
+}
+
+int lbr_logic_reset(lbr_logic_t *l, const char *task, uint64_t now_us,
+                    const lbr_node_table_t *nodes)
+{
+    size_t i = task_index(l, task);
+    if (i == SIZE_MAX) {
+        return -1;
+    }
+    const lbr_task *t = l->tasks[i];
+    if (t->reset == NULL) {
+        return -2;
+    }
+    lbr_cycle c = {
+        .l = l, .nodes = nodes, .now_us = now_us, .dt_s = 1.0f / (float)t->rate_hz, .task = i};
+    start_task(l, i, &c);
+    t->reset(&c);
+    return 0;
+}
+
+size_t lbr_keep_encode(const lbr_keep_rec_t *k, uint8_t *buf, size_t cap)
+{
+    const char *nul      = k != NULL ? memchr(k->task, 0, sizeof k->task) : NULL;
+    size_t      name_len = nul != NULL ? (size_t)(nul - k->task) : 0;
+    size_t      data_len = k != NULL && k->kind == LBR_KEEP_RESTORED ? k->len : 0;
+    size_t      n        = 10u + name_len + data_len;
+    if (k == NULL || buf == NULL || name_len == 0 || name_len > LBR_LOGIC_NAME_MAX ||
+        data_len > LBR_LOGIC_KEEP_MAX || n > cap) {
+        return 0;
+    }
+    lbr_put_u64(buf, k->t_us);
+    buf[8] = (uint8_t)k->kind;
+    buf[9] = (uint8_t)name_len;
+    memcpy(buf + 10, k->task, name_len);
+    if (data_len > 0) {
+        memcpy(buf + 10 + name_len, k->data, data_len);
+    }
+    return n;
+}
+
+bool lbr_keep_decode(const uint8_t *buf, size_t len, lbr_keep_rec_t *out)
+{
+    if (buf == NULL || out == NULL || len < 10u || buf[8] > LBR_KEEP_RESET) {
+        return false;
+    }
+    size_t name_len = buf[9];
+    if (name_len == 0 || name_len > LBR_LOGIC_NAME_MAX || 10u + name_len > len ||
+        len - 10u - name_len > LBR_LOGIC_KEEP_MAX) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    out->t_us = lbr_get_u64(buf);
+    out->kind = (lbr_keep_kind_t)buf[8];
+    memcpy(out->task, buf + 10, name_len);
+    out->len = len - 10u - name_len;
+    memcpy(out->data, buf + 10 + name_len, out->len);
+    return true;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Running tasks                                                             */
 
 void lbr_logic_step(lbr_logic_t *l, uint64_t now_us, const lbr_node_table_t *nodes)
@@ -340,13 +485,9 @@ void lbr_logic_step(lbr_logic_t *l, uint64_t now_us, const lbr_node_table_t *nod
         if (now_us < l->next_us[i]) {
             continue;
         }
-        lbr_cycle c = {.l = l, .nodes = nodes, .now_us = now_us, .dt_s = (float)period / 1e6f};
-        if (!l->started[i]) {
-            l->started[i] = true;
-            if (t->init != NULL) {
-                t->init(&c);
-            }
-        }
+        lbr_cycle c = {
+            .l = l, .nodes = nodes, .now_us = now_us, .dt_s = (float)period / 1e6f, .task = i};
+        start_task(l, i, &c);
         t->periodic(&c);
         l->runs++;
         l->next_us[i] += period;

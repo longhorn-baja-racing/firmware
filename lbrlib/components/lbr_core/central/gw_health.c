@@ -61,7 +61,8 @@ static void build_health(lbr_gw_core_t *c, lbr_health_record_t *h, uint8_t *err_
      * refused, frames from nodes beyond the node table. The live links: LoRa
      * events evicted and nodes it cannot track, cockpit datagrams lost or
      * rejected. */
-    uint32_t state_dropped = c->logic.outputs_refused + c->nodes.table_full;
+    uint32_t state_dropped = c->logic.outputs_refused + c->logic.keep_refused +
+                             c->nodes.table_full + atomic_load(&c->keep_errors);
     uint32_t link_lost     = c->lora_policy.events_dropped + c->lora_policy.nodes_untracked +
                              c->cockpit.packet_gaps + c->cockpit.rejected;
     gw_unlock(c, LBR_GW_LOCK_STATE);
@@ -178,6 +179,10 @@ void lbr_gw_core_heartbeat(lbr_gw_core_t *c, lbr_health_record_t *out)
         gw_say(c, LBR_LOG_LVL_WARN, "node %s (0x%02x) expected but never heard",
                lbr_node_name(missing[i]), missing[i]);
         lbr_gw_core_event(c, LBR_EVT_NODE_MISSING, missing[i], true);
+    }
+    if (now >= c->keep_due_us) {
+        c->keep_due_us = now + LBR_GW_KEEP_PERIOD_MS * 1000ull;
+        lbr_gw_core_keep_flush(c);
     }
     if (out != NULL) {
         *out = h;

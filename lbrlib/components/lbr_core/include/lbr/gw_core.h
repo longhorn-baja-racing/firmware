@@ -67,6 +67,13 @@ typedef struct {
     void (*unlock)(void *ctx, lbr_gw_lock_t which);
 
     void (*log)(void *ctx, lbr_log_level_t level, const char *text);
+
+    /* Car logic state kept across restarts (lbr_save / lbr_restore), one
+     * blob per task name; optional (NULL: nothing survives a restart).
+     * keep_load returns the bytes read into buf (0: none saved); keep_save
+     * returns false if it could not write (counted). On target: NVS. */
+    size_t (*keep_load)(void *ctx, const char *task, uint8_t *buf, size_t cap);
+    bool (*keep_save)(void *ctx, const char *task, const uint8_t *buf, size_t len);
 } lbr_gw_hal_t;
 
 typedef struct {
@@ -98,6 +105,7 @@ typedef struct {
 } lbr_gw_links_t;
 
 #define LBR_GW_HEALTH_PERIOD_MS 1000u
+#define LBR_GW_KEEP_PERIOD_MS   5000u /* car logic state to flash at most this often */
 
 /* CONFIG_INVALID event argument when the car logic task list is rejected
  * (lbr_logic_check); 0 means the Central's stored configuration. */
@@ -144,6 +152,7 @@ typedef struct {
 
     /* Heartbeat caller only. */
     uint32_t prev_rx, prev_logged, last_bus_off, prev_loss, prev_bus_bits;
+    uint64_t keep_due_us;     /* next write of changed car logic state */
     uint64_t listen_since_us; /* shared time the bus started being watched (start) */
 
     atomic_uint   frames_rx;
@@ -154,6 +163,7 @@ typedef struct {
     atomic_uint   out_of_range;
     atomic_uint   cockpit_sent;
     atomic_uint   tasks_failed; /* optional tasks that could not start: DEGRADED */
+    atomic_uint   keep_errors;  /* car logic state that could not be written to flash */
     atomic_ullong last_sample_us;
 } lbr_gw_core_t;
 
@@ -220,6 +230,17 @@ bool lbr_gw_core_send(lbr_gw_core_t *c, const lbr_can_frame_t *f);
  * stream, car logic, cockpit, LoRa; usually out of memory): said in the log
  * and the Central reports DEGRADED from the next heartbeat on. */
 void lbr_gw_core_task_failed(lbr_gw_core_t *c, const char *task);
+
+/* A car logic command from a link (the text after "LOGIC "): today
+ * "RESET <task>" (zero the fuel used at a refuel: RESET fuel). Runs it
+ * between logic ticks, logs it (KEEP record) so a replay does the same, and
+ * writes the task's new state to flash at once. Writes a one-line reply
+ * ("OK ..." or "ERR ..."); returns its length. */
+size_t lbr_gw_core_logic_command(lbr_gw_core_t *c, const char *line, char *reply, size_t cap);
+
+/* Write car logic state that changed to flash (the heartbeat does it every
+ * LBR_GW_KEEP_PERIOD_MS; call it before a planned reboot). */
+void lbr_gw_core_keep_flush(lbr_gw_core_t *c);
 
 /* Status text for the links (STAT, HTTP, BLE). */
 size_t lbr_gw_core_status(lbr_gw_core_t *c, const char *log_name, char *buf, size_t cap);

@@ -27,6 +27,7 @@
 #include "lbr/version.h"
 #include "lbr/wlink.h"
 #include "lbr/wlink_esp.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 
@@ -154,6 +155,38 @@ static void hal_log(void *ctx, lbr_log_level_t level, const char *text)
     }
 }
 
+/* Car logic state kept across restarts: NVS namespace "lbr_logic", one blob
+ * per task name (at most 15 characters, the NVS key limit). */
+#define KEEP_NVS_NS "lbr_logic"
+
+static size_t hal_keep_load(void *ctx, const char *task, uint8_t *buf, size_t cap)
+{
+    (void)ctx;
+    nvs_handle_t h;
+    size_t       len = cap;
+    if (nvs_open(KEEP_NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return 0; /* nothing saved yet */
+    }
+    esp_err_t err = nvs_get_blob(h, task, buf, &len);
+    nvs_close(h);
+    return err == ESP_OK ? len : 0;
+}
+
+static bool hal_keep_save(void *ctx, const char *task, const uint8_t *buf, size_t len)
+{
+    (void)ctx;
+    nvs_handle_t h;
+    if (nvs_open(KEEP_NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        return false;
+    }
+    esp_err_t err = nvs_set_blob(h, task, buf, len);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    return err == ESP_OK;
+}
+
 static const lbr_gw_hal_t k_hal = {
     .mono_us         = hal_mono_us,
     .now_us          = hal_now_us,
@@ -166,6 +199,8 @@ static const lbr_gw_hal_t k_hal = {
     .lock            = hal_lock,
     .unlock          = hal_unlock,
     .log             = hal_log,
+    .keep_load       = hal_keep_load,
+    .keep_save       = hal_keep_save,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -335,8 +370,14 @@ static size_t hook_update(const char *line, char *reply, size_t cap)
     return lbr_upd_relay_line(&hal, line, reply, cap);
 }
 
+static size_t hook_logic(const char *line, char *reply, size_t cap)
+{
+    return lbr_gw_core_logic_command(&s_core, line, reply, cap);
+}
+
 static void hook_before_reboot(void)
 {
+    lbr_gw_core_keep_flush(&s_core);
     if (!lbr_log_service_close(3000)) {
         ESP_LOGE(TAG, "log did not close cleanly before reboot");
     }
@@ -546,6 +587,7 @@ static void start_links(lbr_gw_links_t *links)
         .config_put    = gw_store_put,
         .before_reboot = hook_before_reboot,
         .update        = hook_update,
+        .logic         = hook_logic,
     };
     if (s_gw.usb_enable && (links->usb = lbr_link_usb_start(&hooks)) == NULL) {
         ESP_LOGE(TAG, "USB link unavailable");
