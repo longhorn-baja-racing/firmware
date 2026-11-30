@@ -314,12 +314,12 @@ int sim_node_by_id(const sim_t *s, uint8_t id);
 /* Virtual CAN (vbus.c) */
 /* CONFIG_LBR_CAN_BITRATE: classic CAN at 1 Mbit/s (DAQ-WIRING.md section 6). */
 #define SIM_CAN_BITRATE 1000000u
-void     vbus_init(sim_t *s, uint32_t bitrate);
-bool     vbus_send(sim_t *s, int node, const lbr_can_frame_t *f);
-void     vbus_event(sim_t *s, int kind); /* 0 = arbitrate, 1 = frame end */
-void     vbus_kick(sim_t *s);            /* a queue became non-empty */
-void     vbus_bus_off(sim_t *s, int node);
-void     vbus_recover(sim_t *s, int node);
+void vbus_init(sim_t *s, uint32_t bitrate);
+bool vbus_send(sim_t *s, int node, const lbr_can_frame_t *f);
+void vbus_event(sim_t *s, int kind); /* 0 = arbitrate, 1 = frame end */
+void vbus_kick(sim_t *s);            /* a queue became non-empty */
+void vbus_bus_off(sim_t *s, int node);
+void vbus_recover(sim_t *s, int node);
 
 /* Virtual WiFi (sim_platform.c): a datagram from node `from` to node `to` over the
  * cockpit's link. */
