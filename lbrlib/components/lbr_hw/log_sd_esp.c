@@ -353,6 +353,25 @@ lbr_sd_err_t lbr_sd_open_session(lbr_log_storage_t *out, char name[LBR_SD_NAME_M
     return r;
 }
 
+lbr_sd_err_t lbr_sd_discard_session(const char *name)
+{
+    if (!lbr_sd_valid_name(name)) {
+        return LBR_SD_ERR_FILE;
+    }
+    char path[64];
+    snprintf(path, sizeof path, LBR_SD_LOG_DIR "/%s", name);
+    mount_lock();
+    lbr_sd_err_t r = LBR_SD_ERR_NOT_MOUNTED;
+    if (s_card != NULL) {
+        r = unlink(path) == 0 ? LBR_SD_OK : LBR_SD_ERR_FILE;
+    }
+    mount_unlock();
+    if (r != LBR_SD_OK) {
+        ESP_LOGW(TAG, "could not remove the unstarted session file %s", path);
+    }
+    return r;
+}
+
 int lbr_sd_list(lbr_sd_list_cb cb, void *ctx)
 {
     /* The callbacks send over USB or HTTP and may block: never call them

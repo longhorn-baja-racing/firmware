@@ -190,6 +190,20 @@ static bool node_metric(sim_t *s, int i, const char *m, double *v)
 static bool log_metric(sim_t *s, const char *m, double *v)
 {
     char path[512];
+    if (strcmp(m, "empty_files") == 0) {
+        /* Session files of this run with nothing in them (not even SESSION). */
+        uint32_t empty = 0;
+        for (uint32_t no = 1; no <= s->nodes[GW].session_no; no++) {
+            char        name[32];
+            struct stat st;
+            snprintf(name, sizeof name, "%08u.lbrlog", (unsigned)no);
+            path_in_out(s, name, path, sizeof path);
+            empty +=
+                stat(path, &st) == 0 && st.st_size == 0 && strcmp(name, s->nodes[GW].log_name) != 0;
+        }
+        *v = empty;
+        return true;
+    }
     path_in_out(s, s->nodes[GW].log_name, path, sizeof path);
     if (s->gw.log.open) {
         /* What the Central's own pump task would have written by now. */
@@ -203,7 +217,7 @@ static bool log_metric(sim_t *s, const char *m, double *v)
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
         *v = 0;
-        return strcmp(m, "intact") == 0 || strcmp(m, "frames") == 0;
+        return strcmp(m, "intact") == 0 || strcmp(m, "frames") == 0 || strcmp(m, "lost") == 0;
     }
     fseek(f, 0, SEEK_END);
     long     len = ftell(f);
@@ -213,16 +227,22 @@ static bool log_metric(sim_t *s, const char *m, double *v)
     fclose(f);
     lbr_log_reader_t rd;
     lbr_log_record_t rec;
-    uint32_t         frames = 0;
+    uint32_t         frames = 0, lost = 0;
     lbr_log_reader_init(&rd, buf, got);
     while (lbr_log_reader_next(&rd, &rec)) {
         frames += rec.type == LBR_REC_CAN_FRAME;
+        if (rec.type == LBR_REC_LOSS && rec.len >= 4) {
+            lost += (uint32_t)rec.payload[0] | (uint32_t)rec.payload[1] << 8 |
+                    (uint32_t)rec.payload[2] << 16 | (uint32_t)rec.payload[3] << 24;
+        }
     }
     free(buf);
     if (strcmp(m, "intact") == 0) {
         *v = rd.corrupt_regions == 0 && rd.records > 0 ? 1 : 0;
     } else if (strcmp(m, "frames") == 0) {
         *v = frames;
+    } else if (strcmp(m, "lost") == 0) {
+        *v = lost;
     } else {
         return false;
     }

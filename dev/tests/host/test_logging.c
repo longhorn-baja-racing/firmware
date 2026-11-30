@@ -364,6 +364,7 @@ static void test_sync_interval(void)
 typedef struct {
     bool        card;
     int         mounts, unmounts, opens;
+    int         fail_opens; /* the next sessions' SESSION writes fail */
     mem_store_t store;
     int         events[0x40];
 } card_t;
@@ -385,6 +386,10 @@ static bool kc_open(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEPER_N
     card_t *c = ctx;
     c->opens++;
     *st = storage_for(&c->store);
+    if (c->fail_opens > 0) {
+        c->fail_opens--;
+        c->store.fail_writes = 1;
+    }
     snprintf(name, LBR_LOG_KEEPER_NAME_MAX, "%08d.LBR", c->opens);
     return true;
 }
@@ -408,7 +413,7 @@ static void test_keeper_card_lifecycle(void)
         .sync_interval_ms = 1000,
     };
     CHECK_EQ_I(lbr_log_init(&lg, &cfg), 0);
-    lbr_log_keeper_hal_t hal     = {&c, kc_mount, kc_unmount, kc_open, kc_event};
+    lbr_log_keeper_hal_t hal     = {&c, kc_mount, kc_unmount, kc_open, kc_event, NULL};
     lbr_log_session_t    session = {.node_id = 1, .config_text = "node=gateway\n"};
     lbr_log_keeper_t     k;
     lbr_log_keeper_init(&k, &lg, &hal, &session);
@@ -450,6 +455,71 @@ static void test_keeper_card_lifecycle(void)
 
     lbr_log_keeper_close(&k, 8000);
     CHECK(!lbr_log_is_open(&lg));
+}
+
+static int  s_discarded;
+static char s_discarded_name[LBR_LOG_KEEPER_NAME_MAX];
+
+static void kc_discard(void *ctx, const char name[LBR_LOG_KEEPER_NAME_MAX])
+{
+    (void)ctx;
+    s_discarded++;
+    memcpy(s_discarded_name, name, LBR_LOG_KEEPER_NAME_MAX);
+}
+
+/* A failing card: a session that cannot start leaves no empty file, and the
+ * records refused while no session was open are in the next session's LOSS
+ * record, not only in the heartbeat. */
+static void test_keeper_failing_card(void)
+{
+    static card_t       c;
+    static lbr_logger_t lg;
+    memset(&c, 0, sizeof c);
+    s_discarded          = 0;
+    lbr_log_config_t cfg = {
+        .queue_mem        = s_queue,
+        .queue_cap        = sizeof s_queue,
+        .chunk            = s_chunk,
+        .chunk_cap        = sizeof s_chunk,
+        .sync_interval_ms = 1000,
+    };
+    CHECK_EQ_I(lbr_log_init(&lg, &cfg), 0);
+    lbr_log_keeper_hal_t hal     = {&c, kc_mount, kc_unmount, kc_open, kc_event, kc_discard};
+    lbr_log_session_t    session = {.node_id = 1, .config_text = "node=gateway\n"};
+    lbr_log_keeper_t     k;
+    lbr_log_keeper_init(&k, &lg, &hal, &session);
+
+    c.card       = true;
+    c.fail_opens = 2; /* the next two SESSION writes fail */
+    lbr_log_keeper_step(&k, 1000, 1000);
+    CHECK(!lbr_log_is_open(&lg));
+    CHECK_EQ_I(s_discarded, 1);
+    CHECK(strcmp(s_discarded_name, "00000001.LBR") == 0);
+    for (int i = 0; i < 3; i++) {
+        CHECK(lbr_log_append_text(&lg, "refused") != 0);
+    }
+    lbr_log_keeper_step(&k, 1000 + LBR_LOG_KEEPER_RETRY_US, 2000);
+    CHECK(!lbr_log_is_open(&lg));
+    CHECK_EQ_I(s_discarded, 2);
+    CHECK(lbr_log_append_text(&lg, "refused") != 0);
+    lbr_log_keeper_step(&k, 1000 + 2 * LBR_LOG_KEEPER_RETRY_US, 3000);
+    CHECK(lbr_log_is_open(&lg));
+    CHECK_EQ_I(s_discarded, 2);
+    CHECK_EQ_I(lbr_log_append_text(&lg, "kept"), 0);
+    lbr_log_keeper_close(&k, 4000);
+
+    lbr_log_reader_t r;
+    lbr_log_record_t rec;
+    uint32_t         lost = 0;
+    lbr_log_reader_init(&r, c.store.buf, c.store.len);
+    CHECK(lbr_log_reader_next(&r, &rec));
+    CHECK_EQ_U(rec.type, LBR_REC_SESSION);
+    while (lbr_log_reader_next(&r, &rec)) {
+        if (rec.type == LBR_REC_LOSS) {
+            lost += lbr_get_u32(rec.payload);
+        }
+    }
+    CHECK_EQ_U(lost, 4u);
 }
 
 /* The END record counts the records of its own file, also when the logger
@@ -626,6 +696,7 @@ int main(void)
     RUN(test_counter_rollover_in_records);
     RUN(test_sync_interval);
     RUN(test_keeper_card_lifecycle);
+    RUN(test_keeper_failing_card);
     RUN(test_loss_time_without_record_time);
     RUN(test_end_counts_its_session);
     RUN(test_append_during_close);

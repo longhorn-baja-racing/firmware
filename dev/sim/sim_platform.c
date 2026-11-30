@@ -321,6 +321,28 @@ static bool k_open_file(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEP
     return true;
 }
 
+/* A session that could not start (its SESSION record failed): remove the
+ * file and reuse its number, as the card does. */
+static void k_discard_file(void *ctx, const char name[LBR_LOG_KEEPER_NAME_MAX])
+{
+    hal_ctx_t  *c = ctx;
+    sim_t      *s = c->s;
+    sim_node_t *n = &s->nodes[c->n];
+    char        path[512];
+    path_in_out(s, name, path, sizeof path);
+    if (remove(path) != 0) {
+        sim_note(s, "cannot remove %s: %s", path, strerror(errno));
+        return;
+    }
+    if (strcmp(name, n->log_name) == 0 && n->session_no > 0) {
+        n->session_no--;
+    }
+    sim_trace(s, c->n, "sd.discard", "%s (session did not start)", name);
+    if (!s->quiet || n->is_gateway) {
+        sim_note(s, "%s: SD session %s did not start, file removed", n->name, name);
+    }
+}
+
 static void k_event(void *ctx, uint16_t code, bool fault)
 {
     hal_ctx_t *c = ctx;
@@ -333,10 +355,11 @@ static void k_event(void *ctx, uint16_t code, bool fault)
 }
 
 static const lbr_log_keeper_hal_t k_keeper_hal = {
-    .mount     = k_mount,
-    .unmount   = k_unmount,
-    .open_file = k_open_file,
-    .on_event  = k_event,
+    .mount        = k_mount,
+    .unmount      = k_unmount,
+    .open_file    = k_open_file,
+    .on_event     = k_event,
+    .discard_file = k_discard_file,
 };
 
 void keeper_start(sim_t *s, int i, lbr_logger_t *log, const char *config_text)

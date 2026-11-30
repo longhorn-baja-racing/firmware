@@ -161,8 +161,11 @@ static int enqueue(lbr_logger_t *lg, uint8_t type, const uint8_t *payload, size_
         lg->last_t_us = t_us;
     }
     if (!lg->open) {
-        /* No session (e.g. no card): the caller owns reporting this state. */
+        /* No session (e.g. no card): counted, and carried into the next
+         * session's LOSS record so its file says what it is missing. */
         lg->stats.records_rejected_closed++;
+        lg->pending_loss_records++;
+        lg->pending_loss_bytes += (uint32_t)n;
     } else if (flush_pending_loss(lg, lg->last_t_us, n + LBR_RINGBUF_OVERHEAD) &&
                lbr_ringbuf_pushv(&lg->rb, iov, 3)) {
         lg->stats.records_queued++;

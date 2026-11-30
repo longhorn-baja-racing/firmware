@@ -28,6 +28,10 @@ typedef struct {
     /* Create the next session file; fills the storage backend and its name. */
     bool (*open_file)(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEPER_NAME_MAX]);
     void (*on_event)(void *ctx, uint16_t code, bool fault);
+    /* Optional: remove the session file open_file just created when the
+     * session could not start in it (its SESSION record did not get
+     * written), so a failing card leaves no empty files behind. */
+    void (*discard_file)(void *ctx, const char name[LBR_LOG_KEEPER_NAME_MAX]);
 } lbr_log_keeper_hal_t;
 
 typedef struct {

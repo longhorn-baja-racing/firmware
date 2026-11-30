@@ -108,7 +108,7 @@ brake; `cockpit`: battery); signals are catalog names (`ENGINE_RPM`, `IMU_FL_ACC
 | a node, or a group: `all` (every node but the Central), `can` (the CAN sensor nodes, corners included), `corners` (the four wheel hub nodes), `wireless` (the cockpit); worst case reported | `state` (RUN, DEGRADED, FAULT, BADCONFIG, BOOT, OFF, LOST), `seen` (the Central hears it), `synced` (1 for the cockpit, which keeps no shared clock), `sync_err_us` (0 for the cockpit; 2147483647 while a node is off or not yet synced), `tx_dropped`, `bus_off`, `tec`, `overflow`, `steps`, `boot_count`, `transport_errors`, `event:<NAME>` (count seen on the bus, e.g. `event:SENSOR_INIT_FAIL`); the cockpit: `link`, `gaps` (datagrams from the Central that never arrived) |
 | `bus` | `load` (percent, last second), `errors` |
 | `central` | node metrics, plus `frames_logged`, `log_dropped`, `usb_pkts`, `lora_pkts`, `cockpit_pkts`, `sync_fail` |
-| `log` | `intact` (1 if the Central's current session file reads back with no corruption), `frames` |
+| `log` | `intact` (1 if the Central's current session file reads back with no corruption), `frames`, `lost` (records its `LOSS` records count), `empty_files` (session files of this run left empty) |
 | a signal | `valid`, `value`, `age_ms`, `reason` (NONE, NOT_FITTED, NO_DATA, SENSOR_FAULT, OUT_OF_RANGE, ...), as a log reader decodes it from the bus |
 | `out:<key>`, a car logic output (`out:CVT/Ratio`) | `valid`, `value`, `status` (OK, NEVER, NODE_LOST, STALE, SENSOR_FAULT, ...), as the Central last wrote it |
 
@@ -136,7 +136,7 @@ build-dev/sim/lbr_sim --seed 7 --duration 30                       # just run, p
 | `wifi` | cockpit datagram loss (counted), the cockpit out of range and back, low battery |
 | `time_sync` | +/-400 ppm crystals, Central reboot and new epoch |
 | `time_drift` | the Central's crystal at -500 ppm and nodes at up to +500 ppm (1000 ppm apart) |
-| `sd_card` | pulled card, remount and new session, write errors |
+| `sd_card` | pulled card, remount and new session, write errors, a card failing reopens (no empty files, the refused records in the next session's `LOSS` record) |
 
 Add a scenario for every bug the simulator finds or every behavior you change. Runs are
 deterministic for a given `--seed`; run a new scenario on many seeds before relying on it
