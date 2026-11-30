@@ -29,6 +29,7 @@ Headers are in `lbrlib/components/*/include/lbr/`; each has the full contract in
 | `lbr_time_now_us()`, `lbr_time_mono_us()`, `lbr_time_is_synced()`, ... | the board's shared clock |
 | `lbr_health_reset_reason()`, `lbr_health_boot_count()` | why and how often it booted |
 | `lbr_bind_io(n, SLOT, spec)` | bind on-chip inputs from a spec (the roles do this for `io` slots) |
+| `lbr_pin_ok(what, pin, flags)` | check a Kconfig pin against this chip before using it (`lbr/pins.h`: flash, PSRAM, USB refused; strapping pins warned) |
 
 ## Drivers (`lbr/driver.h`)
 

@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "lbr/board.h"
 #include "lbr/bus_esp.h"
 #include "lbr/lora_policy.h"
 #include "lbr/packet.h"
@@ -66,6 +67,10 @@ static bool spi_up(void)
         CONFIG_LBR_LORA_MISO_GPIO < 0 || CONFIG_LBR_LORA_CS_GPIO < 0) {
         ESP_LOGE(TAG, "LoRa pins not configured (CONFIG_LBR_LORA_* are TBD)");
         return false;
+    }
+    if (!lbr_pin_ok("LoRa CS", CONFIG_LBR_LORA_CS_GPIO, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("LoRa RST", CONFIG_LBR_LORA_RST_GPIO, LBR_PIN_OUTPUT | LBR_PIN_OPTIONAL)) {
+        return false; /* not usable on this chip (logged) */
     }
 #if !(SOC_SPI_PERIPH_NUM > 2) && !CONFIG_LBR_SD_BUS_SDMMC
     /* One SPI host, shared with the SD card: the radio must be wired to the

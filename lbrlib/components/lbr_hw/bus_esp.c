@@ -1,6 +1,7 @@
 #include "lbr/bus_esp.h"
 
 #include "esp_log.h"
+#include "lbr/board.h"
 
 static const char *TAG = "lbr_bus";
 
@@ -10,8 +11,9 @@ i2c_master_bus_handle_t lbr_i2c_bus(int port, int sda_gpio, int scl_gpio)
     if (i2c_master_get_bus_handle((i2c_port_num_t)port, &bus) == ESP_OK && bus != NULL) {
         return bus; /* another part brought it up */
     }
-    if (sda_gpio < 0 || scl_gpio < 0) {
-        return NULL;
+    if (!lbr_pin_ok("I2C SDA", sda_gpio, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("I2C SCL", scl_gpio, LBR_PIN_OUTPUT)) {
+        return NULL; /* unset or not usable on this chip (logged) */
     }
     const i2c_master_bus_config_t cfg = {
         .i2c_port                     = (i2c_port_num_t)port,
@@ -33,8 +35,13 @@ i2c_master_bus_handle_t lbr_i2c_bus(int port, int sda_gpio, int scl_gpio)
 esp_err_t lbr_spi_bus(spi_host_device_t host, int sclk_gpio, int mosi_gpio, int miso_gpio,
                       int max_transfer_bytes)
 {
-    if (sclk_gpio < 0 || (mosi_gpio < 0 && miso_gpio < 0)) {
+    if (mosi_gpio < 0 && miso_gpio < 0) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (!lbr_pin_ok("SPI SCLK", sclk_gpio, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("SPI MOSI", mosi_gpio, LBR_PIN_OUTPUT | LBR_PIN_OPTIONAL) ||
+        !lbr_pin_ok("SPI MISO", miso_gpio, LBR_PIN_OPTIONAL)) {
+        return ESP_ERR_INVALID_ARG; /* unset or not usable on this chip (logged) */
     }
     const spi_bus_config_t bus = {
         .mosi_io_num     = mosi_gpio,

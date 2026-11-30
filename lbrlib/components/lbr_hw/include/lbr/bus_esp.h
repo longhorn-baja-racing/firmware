@@ -10,8 +10,10 @@
  * SD card, the LoRa radio, and the part drivers all go through these (or
  * accept ESP_ERR_INVALID_STATE from spi_bus_initialize, which is the same).
  *
- * Pins come from Kconfig and default to -1: an unset pin makes these fail, so
- * a part on an unconfigured bus refuses to start (docs/hardware.md).
+ * Pins come from Kconfig and default to -1: an unset pin, or one the chip
+ * cannot give to a bus (lbr_pin_ok, lbr/board.h), makes these fail with the
+ * reason in the log, so a part on such a bus refuses to start
+ * (docs/hardware.md).
  */
 
 /* The ESP32-C5 has one general-purpose SPI host (SPI2), the classic ESP32 two. */
@@ -24,6 +26,7 @@
 i2c_master_bus_handle_t lbr_i2c_bus(int port, int sda_gpio, int scl_gpio);
 
 /* Bring up SPI host `host` on these pins, or accept it already up (shared).
- * ESP_ERR_INVALID_ARG if sclk is unset or both data pins are. */
+ * ESP_ERR_INVALID_ARG if sclk is unset or both data pins are, or a pin is not
+ * usable on this chip. */
 esp_err_t lbr_spi_bus(spi_host_device_t host, int sclk_gpio, int mosi_gpio, int miso_gpio,
                       int max_transfer_bytes);
