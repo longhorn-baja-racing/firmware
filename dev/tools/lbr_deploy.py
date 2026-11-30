@@ -2,7 +2,7 @@
 """Build and deploy LBR firmware. Step-by-step guide: docs/deploying.md.
 
   central, cockpit         USB cable to that board        (lbr_deploy.py usb ...)
-  the nine CAN nodes       over CAN, through the Central  (lbr_deploy.py can ...)
+  the seven CAN nodes      over CAN, through the Central  (lbr_deploy.py can ...)
   any board, first time    USB cable to that board        (lbr_deploy.py usb ...)
   bench boards             USB (central_s3: the Central on an ESP32-S3 dev board)
   pit (LoRa receiver)      USB cable to the Heltec WiFi LoRa 32 V3 (never on the car)
@@ -12,17 +12,32 @@ The same steps in a browser: python3 dev/tools/lbr_bench.py
 Commands:
   lbr_deploy.py list
       every target, its board, and how it is updated
-  lbr_deploy.py build [TARGET ...]
+  lbr_deploy.py build [TARGET ...] [--sync-hardware] [--allow-mismatch]
       build images (default: every car target) with each node's own sdkconfig
   lbr_deploy.py menuconfig TARGET
       edit a target's settings (pins, inputs) in the config its builds use
-  lbr_deploy.py usb TARGET --port PORT
+  lbr_deploy.py usb TARGET --port PORT [--sync-hardware] [--allow-mismatch]
       build TARGET and flash it over a USB cable plugged into that board
+  lbr_deploy.py coredump TARGET --port PORT
+      read the core dump a panic left in that board's flash (USB cable to it)
   lbr_deploy.py status --port PORT
       ask every CAN node (through the Central) what it runs vs. the local builds
   lbr_deploy.py can --port PORT [TARGET ...] [--force] [--yes] [--skip-missing]
+                    [--allow-mismatch]
       update CAN nodes through the Central: stage every image first, then
       switch all of them together, then check each one confirmed itself
+
+Settings checks (build, usb, can): a node's sdkconfig (gitignored, per laptop)
+wins over every sdkconfig.defaults, so an old value can outlive a change in the
+repo. These commands refuse when
+  - a CAN board's bit rate (CONFIG_LBR_CAN_BITRATE) differs from the default in
+    lbrlib/components/lbr_hw/Kconfig (the car's bus),
+  - boards that talk to each other disagree (LoRa radio: central, central_s3,
+    pit; WiFi: central, cockpit),
+  - car/nodes/<app>/sdkconfig.hardware (pins exported for that board, applied
+    as an extra defaults file) sets a value the sdkconfig does not have:
+    --sync-hardware writes those values into the sdkconfig.
+--allow-mismatch turns these refusals into warnings (bench tests only).
 
 ESP-IDF must be active (. ~/.espressif/tools/activate_idf_v6.1.sh) for build,
 menuconfig, and usb. status and can need pyserial (pip install pyserial).
@@ -32,7 +47,9 @@ import argparse
 import base64
 import hashlib
 import importlib.util
+import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -79,6 +96,21 @@ BENCH = {
 PIT = {"pit"}
 CAR_TARGETS = [t for t in TARGETS if t not in BENCH and t not in PIT]
 
+# Per-laptop pin settings exported for a board (gitignored like the sdkconfig).
+HARDWARE = "sdkconfig.hardware"
+LBR_HW_KCONFIG = os.path.join(ROOT, "lbrlib", "components", "lbr_hw", "Kconfig")
+# Boards on the CAN bus: one bit rate for all of them.
+CAN_BOARDS = ["central", "central_s3"] + CAN_TARGETS
+# Settings that must agree between boards that talk to each other.
+MUST_AGREE = [
+    ("the LoRa link (the pit receiver must hear the Central)", ["central", "central_s3", "pit"],
+     ["LBR_LORA_RADIO_SX126X", "LBR_LORA_FREQ_HZ", "LBR_LORA_SF", "LBR_LORA_BW_KHZ",
+      "LBR_LORA_CR", "LBR_LORA_SYNC_WORD"]),
+    ("the cockpit link (the cockpit joins the Central's WiFi)", ["central", "cockpit"],
+     ["LBR_WIFI_SSID", "LBR_WIFI_PASSWORD", "LBR_WIFI_CHANNEL", "LBR_WIFI_5GHZ",
+      "LBR_COCKPIT_ENABLE"]),
+]
+
 CHUNK = 448        # image bytes per DATA line (LBR_UPD_LINE_DATA_MAX)
 FRAME_BYTES = 7    # image bytes per CAN frame
 CONFIRM_WAIT_S = 120  # node reboot + sync + confirm (it rolls back after 60 s)
@@ -105,17 +137,37 @@ def target_paths(target):
             os.path.join(proj, "positions", pos + ".defaults"))
 
 
+def hardware_file(target):
+    """car/nodes/<app>/sdkconfig.hardware if this laptop has one, else None."""
+    path = os.path.join(NODES, TARGETS[target][0], HARDWARE)
+    return path if os.path.exists(path) else None
+
+
+def sdkconfig_path(target):
+    proj, _, sdkconfig, _ = target_paths(target)
+    return sdkconfig or os.path.join(proj, "sdkconfig")
+
+
+def idf_defines(target):
+    """The -D options every idf.py call for this target takes. The extra
+    defaults are always given, empty or not, so a value cached by an earlier
+    build never lingers in the build directory."""
+    _, _, sdkconfig, overlay = target_paths(target)
+    extra = [p for p in (overlay, hardware_file(target)) if p]
+    out = ["-DSDKCONFIG=" + sdkconfig] if sdkconfig else []
+    out.append("-DLBR_SDKCONFIG_EXTRA=" + ";".join(extra))
+    if target in BENCH:
+        out.append("-DIDF_TARGET=" + BENCH[target][0])
+    return out
+
+
 def idf_cmd(target, *action):
     if not os.environ.get("IDF_PATH"):
         die("ESP-IDF is not active. Run:  . ~/.espressif/tools/activate_idf_v6.1.sh")
-    proj, build, sdkconfig, overlay = target_paths(target)
+    proj, build, _, _ = target_paths(target)
     cmd = [sys.executable, os.path.join(os.environ["IDF_PATH"], "tools", "idf.py"), "-C", proj,
            "-B", build]
-    if sdkconfig:
-        cmd += ["-DSDKCONFIG=" + sdkconfig, "-DLBR_SDKCONFIG_EXTRA=" + overlay]
-    if target in BENCH:
-        cmd += ["-DIDF_TARGET=" + BENCH[target][0]]
-    return cmd + list(action)
+    return cmd + idf_defines(target) + list(action)
 
 
 def run(cmd):
@@ -143,6 +195,215 @@ def build(target):
         die("build of %s failed (see above)." % target)
     if TARGETS[target][1]:
         check_corner_config(target)
+
+
+# --------------------------------------------------------------------------
+# Settings checks: values that must match the car, each other, and the
+# board's exported pins (sdkconfig.hardware)
+
+
+def read_config(path):
+    """CONFIG_ name (no prefix) -> value (True/False, int, or str) of an
+    sdkconfig-style file, or of a build's config/sdkconfig.json."""
+    if path.endswith(".json"):
+        with open(path) as f:
+            return json.load(f)
+    values = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = re.match(r"^CONFIG_([A-Za-z0-9_]+)=(.*)$", line.rstrip("\n"))
+            if m:
+                values[m.group(1)] = config_value(m.group(2))
+                continue
+            m = re.match(r"^# CONFIG_([A-Za-z0-9_]+) is not set$", line.rstrip("\n"))
+            if m:
+                values[m.group(1)] = False
+    return values
+
+
+def config_value(raw):
+    if raw == "y":
+        return True
+    if raw == "n":
+        return False
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        return re.sub(r"\\(.)", r"\1", raw[1:-1])
+    try:
+        return int(raw, 0)
+    except ValueError:
+        return raw
+
+
+def shown(name, value):
+    if "PASSWORD" in name:
+        return "(set)" if value else "(empty)"
+    if value is True:
+        return "y"
+    if value is False or value is None:
+        return "not set"
+    return json.dumps(value) if isinstance(value, str) else str(value)
+
+
+def kconfig_default(symbol, path=LBR_HW_KCONFIG):
+    """A symbol's plain default in a Kconfig file (the value the repo ships)."""
+    with open(path) as f:
+        text = f.read()
+    m = re.search(r"^\s*config\s+%s\s*\n(?:(?!\s*config\s).*\n)*?\s*default\s+(\S+)" % symbol,
+                  text, re.M)
+    if not m:
+        die("%s: no default for %s" % (path, symbol))
+    return config_value(m.group(1))
+
+
+def effective_config(target, built):
+    """What the target's build uses: the image's own record when `built`
+    (build/config/sdkconfig.json), else the sdkconfig file; None if neither."""
+    _, build_dir, _, _ = target_paths(target)
+    paths = [os.path.join(build_dir, "config", "sdkconfig.json")] if built else []
+    for path in paths + [sdkconfig_path(target)]:
+        if os.path.exists(path):
+            return path, read_config(path)
+    return None, None
+
+
+def rel(path):
+    return os.path.relpath(path, ROOT)
+
+
+def hardware_mismatches(target, values, pre_build=False):
+    """[(name, wanted, have)] for each sdkconfig.hardware value the build lacks.
+    Before a build, a setting the sdkconfig does not have yet is fine: the
+    build takes it from the defaults files, sdkconfig.hardware included."""
+    hw = hardware_file(target)
+    if hw is None or values is None:
+        return []
+    out = []
+    for name, want in read_config(hw).items():
+        have = values.get(name)
+        if have is None and (want is False or pre_build):
+            continue  # an unset bool the build does not offer, or a new setting
+        if have != want:
+            out.append((name, want, have))
+    return out
+
+
+def config_problems(targets, built, pre_build=False):
+    """(errors, warnings) for the targets about to be built or deployed. A
+    problem in another target's local config is only a warning."""
+    errors, warnings = [], []
+    rate = kconfig_default("LBR_CAN_BITRATE")
+    configs = {t: effective_config(t, built and t in targets) for t in TARGETS}
+    for t, (path, values) in configs.items():
+        if values is None:
+            continue
+        mine = t in targets
+        have = values.get("LBR_CAN_BITRATE")
+        if t in CAN_BOARDS and have is not None and have != rate:
+            (errors if mine else warnings).append(
+                "%s: CONFIG_LBR_CAN_BITRATE=%s in %s, but the car's bus runs at %s (the default in"
+                " %s). A local sdkconfig wins over sdkconfig.defaults, so an old value stays until"
+                " it is changed. Fix: lbr_deploy.py menuconfig %s (LBR CAN bus > CAN bit rate), or"
+                " delete %s and build again (note any pins set in it first)."
+                % (t, have, rel(path), rate, rel(LBR_HW_KCONFIG), t, rel(sdkconfig_path(t)),))
+        bad = hardware_mismatches(t, values, pre_build) if mine else []
+        if bad:
+            errors.append(
+                "%s: %s sets values its config does not have (%s):\n%s\n  The sdkconfig wins over"
+                " every defaults file. Fix: rerun with --sync-hardware (writes these values into"
+                " %s), or delete %s and build again."
+                % (t, rel(hardware_file(t)), rel(path),
+                   "\n".join("    CONFIG_%s: wanted %s, has %s" % (n, shown(n, w), shown(n, h))
+                             for n, w, h in bad),
+                   rel(sdkconfig_path(t)), rel(sdkconfig_path(t))))
+    for what, group, names in MUST_AGREE:
+        have = [t for t in group if configs[t][1] is not None]
+        for i, a in enumerate(have):
+            for b in have[i + 1:]:
+                if a not in targets and b not in targets:
+                    continue
+                va, vb = configs[a][1], configs[b][1]
+                diff = [n for n in names if n in va and n in vb and va[n] != vb[n]]
+                if not diff:
+                    continue
+                text = ("%s and %s disagree on %s: %s. Set the same values in both (lbr_deploy.py"
+                        " menuconfig %s / %s)." % (a, b, what, ", ".join(
+                            "CONFIG_%s %s vs %s" % (n, shown(n, va[n]), shown(n, vb[n]))
+                            for n in diff), a, b))
+                both = a in targets and b in targets
+                if not both:
+                    text += " (only one of them is in this run)"
+                (errors if both else warnings).append(text)
+    return errors, warnings
+
+
+def check_configs(targets, args, built=False, pre_build=False):
+    errors, warnings = config_problems(targets, built, pre_build)
+    for w in warnings:
+        print("\nWARNING: " + w)
+    if errors and getattr(args, "allow_mismatch", False):
+        for e in errors:
+            print("\nWARNING (--allow-mismatch): " + e)
+        return
+    if errors:
+        die("\n\n".join(errors) + "\n\nStopped before flashing or sending anything. To go ahead"
+            " anyway (bench tests only), rerun with --allow-mismatch.")
+
+
+def sync_hardware(target):
+    """Write sdkconfig.hardware's values into the target's sdkconfig, so the
+    next build uses them (values the sdkconfig lacks come in as defaults)."""
+    path = sdkconfig_path(target)
+    if hardware_file(target) is None or not os.path.exists(path):
+        return
+    want = read_config(hardware_file(target))
+    # A choice: selecting one option unselects the others.
+    try:
+        sys.path.insert(0, os.path.join(HERE, "bench"))
+        import settings  # noqa: E402
+        for e in settings.parse_kconfig(settings.kconfig_files(ROOT)):
+            opts = [o["name"] for o in e.get("options", [])]
+            for o in opts:
+                if want.get(o) is True:
+                    for other in opts:
+                        want.setdefault(other, other == o)
+    except (ImportError, OSError):
+        pass
+    with open(path) as f:
+        lines = f.read().splitlines()
+    changed = []
+    for i, line in enumerate(lines):
+        m = (re.match(r"^CONFIG_([A-Za-z0-9_]+)=(.*)$", line) or
+             re.match(r"^# CONFIG_([A-Za-z0-9_]+) is not set$", line))
+        if not m or m.group(1) not in want:
+            continue
+        name, v = m.group(1), want[m.group(1)]
+        if v is True:
+            new = "CONFIG_%s=y" % name
+        elif v is False:
+            new = "# CONFIG_%s is not set" % name
+        elif isinstance(v, str):
+            new = 'CONFIG_%s="%s"' % (name, v.replace("\\", "\\\\").replace('"', '\\"'))
+        else:
+            new = "CONFIG_%s=%s" % (name, v)
+        if new != line:
+            lines[i] = new
+            changed.append(name)
+    if changed:
+        with open(path + ".tmp", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(path + ".tmp", path)
+        print("%s: wrote %s from %s" % (rel(path), ", ".join(changed), HARDWARE))
+
+
+def build_checked(targets, args):
+    """Check the settings, build each target, and check what the builds use."""
+    for t in targets:
+        if getattr(args, "sync_hardware", False):
+            sync_hardware(t)
+    check_configs(targets, args, pre_build=True)  # refuse before a long build
+    for t in targets:
+        build(t)
+    check_configs(targets, args)
 
 
 # --------------------------------------------------------------------------
@@ -328,8 +589,7 @@ def cmd_list(_args):
 
 
 def cmd_build(args):
-    for t in args.targets or CAR_TARGETS:
-        build(t)
+    build_checked(args.targets or CAR_TARGETS, args)
     print("\nBuilt: " + ", ".join(args.targets or CAR_TARGETS))
 
 
@@ -339,11 +599,12 @@ def cmd_menuconfig(args):
 
 def cmd_usb(args):
     t = args.target
-    build(t)
+    build_checked([t], args)
     print("\n=== flash %s over USB on %s ===" % (t, args.port))
     if run(idf_cmd(t, "-p", args.port, "flash")) != 0:
-        die("flashing failed. Check the cable is in the %s board, the port, and hold BOOT while"
-            " pressing RESET if the board does not enter download mode." % t)
+        die("flashing failed. Check the cable is in the %s board and the port. If the board does"
+            " not enter download mode, hold BOOT (GPIO28 on the C5 boards, GPIO0 on S3 boards)"
+            " while pressing RESET." % t)
     img = Image(t)
     if TARGETS[t][0] == "central":
         # Everything the Central writes on USB is a binary packet: idf.py monitor shows noise.
@@ -357,6 +618,21 @@ def cmd_usb(args):
         watch = "idf.py -C %s -B %s -p %s monitor" % (*target_paths(t)[:2], args.port)
     print("\nDONE: %s now runs %s (hash %s). Watch it boot with:\n  %s" % (t, img.version, img.hash,
                                                                           watch))
+
+
+def cmd_coredump(args):
+    t = args.target
+    _, build_dir, _, _ = target_paths(t)
+    elf = os.path.join(build_dir, "lbr_%s.elf" % TARGETS[t][0])
+    if not os.path.exists(elf):
+        die("no build of %s (%s). A core dump is read with the ELF of the exact image the board"
+            " runs: check out that release and run: lbr_deploy.py build %s" % (t, elf, t))
+    print("Reading the core dump of %s on %s (the board resets into download mode and back)."
+          % (t, args.port))
+    if run(idf_cmd(t, "-p", args.port, "coredump-info")) != 0:
+        die("could not read a core dump. 'No core dump partition' or an empty dump means the"
+            " board has not panicked since it was flashed; an old flash layout has no core dump"
+            " partition (USB flash it once, docs/deploying.md section 4).")
 
 
 def cmd_status(args):
@@ -393,6 +669,7 @@ def cmd_can(args):
         if t not in CAN_TARGETS:
             die("%s is not updated over CAN; use: lbr_deploy.py usb %s --port ..." % (t, t))
     images = {t: Image(t) for t in targets}
+    check_configs(targets, args, built=True)
 
     print("Images to deploy over CAN:")
     for t, img in images.items():
@@ -441,7 +718,8 @@ def cmd_can(args):
         if why:
             central.upd("ALL ABORT", timeout=5)
             die("%s: %s\nNothing was changed: every node still runs its old firmware. Run the"
-                " same command again; see docs/deploying.md, Troubleshooting." % (t, why))
+                " same command again; see docs/deploying.md, \"6. If something goes wrong\"."
+                % (t, why))
         print("  %-12s staged and checked" % t)
 
     print("\n[3/4] Switching %d node(s) to the new firmware together" % len(todo))
@@ -475,7 +753,7 @@ def cmd_can(args):
     if not ok:
         die("not every node took the update. ROLLED BACK = the new firmware did not sync to the"
             " Central within 60 s, so the node went back to its old firmware. See"
-            " docs/deploying.md, Troubleshooting.")
+            " docs/deploying.md, \"6. If something goes wrong\".")
     print("\nDEPLOY COMPLETE: every node runs the new firmware.")
     print("\n" + mark(), end="")
 
@@ -485,11 +763,22 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
+    mismatch = dict(action="store_true",
+                    help="warn instead of refusing when the settings checks fail (bench only)")
+    sync = dict(action="store_true",
+                help="write car/nodes/<app>/%s's values into the sdkconfig first" % HARDWARE)
     p = sub.add_parser("build")
     p.add_argument("targets", nargs="*", metavar="TARGET")
+    p.add_argument("--sync-hardware", **sync)
+    p.add_argument("--allow-mismatch", **mismatch)
     p = sub.add_parser("menuconfig")
     p.add_argument("target", choices=list(TARGETS))
     p = sub.add_parser("usb")
+    p.add_argument("target", choices=list(TARGETS))
+    p.add_argument("--port", required=True)
+    p.add_argument("--sync-hardware", **sync)
+    p.add_argument("--allow-mismatch", **mismatch)
+    p = sub.add_parser("coredump")
     p.add_argument("target", choices=list(TARGETS))
     p.add_argument("--port", required=True)
     for name in ("status", "can"):
@@ -503,12 +792,13 @@ def main():
             p.add_argument("--yes", action="store_true", help="skip the parked-car prompt")
             p.add_argument("--skip-missing", action="store_true",
                            help="update the nodes that answer; leave the others")
+            p.add_argument("--allow-mismatch", **mismatch)
     args = ap.parse_args()
     for t in getattr(args, "targets", None) or []:
         if t not in TARGETS:
             ap.error("unknown target %s (see: lbr_deploy.py list)" % t)
     {"list": cmd_list, "build": cmd_build, "menuconfig": cmd_menuconfig, "usb": cmd_usb,
-     "status": cmd_status, "can": cmd_can}[args.cmd](args)
+     "coredump": cmd_coredump, "status": cmd_status, "can": cmd_can}[args.cmd](args)
 
 
 if __name__ == "__main__":

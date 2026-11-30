@@ -8,6 +8,7 @@ idf_component_register(
     PRIV_REQUIRES esp_driver_twai esp_driver_gpio esp_driver_uart esp_driver_sdspi
                   esp_driver_sdmmc esp_adc esp_timer esp_system esp_partition esp_app_format
                   app_update nvs_flash fatfs sdmmc vfs heap freertos log
+                  espcoredump # panics leave a core dump in flash (sdkconfig.common)
 )
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/warnings.cmake")
 lbr_apply_warnings(${COMPONENT_LIB})

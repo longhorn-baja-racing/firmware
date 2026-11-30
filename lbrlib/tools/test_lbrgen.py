@@ -201,6 +201,89 @@ class Bad(unittest.TestCase):
     def test_missing_standard_signal(self) -> None:
         self.refused('name = "FAULT"', 'name = "FAULTS"', "standard signal FAULT")
 
+    def test_unknown_keys(self) -> None:
+        # Every table refuses a key it does not know, naming the file line and
+        # the nearest allowed key, instead of silently ignoring it.
+        for old, new, message in (
+            ("counter = true", "countr = true", ":19: unknown key 'countr' in frame #1 (FAST) "
+             "(did you mean 'counter'?)"),
+            ("id = 1\n", "id = 1\nhealth_perod_ms = 500\n",
+             ":6: unknown key node.sensor.health_perod_ms (did you mean 'health_period_ms'?)"),
+            ('enc = "u16", desc = "a"', 'enc = "u16", desc = "a", scal = 2.0',
+             "unknown key 'scal' in frame FAST signal A (did you mean 'scale'?)"),
+            ('{ name = "slow", signals', '{ name = "slow", rate = 1, signals',
+             "unknown key 'rate' in node.sensor slot slow"),
+            ('type = "status"\nunit = "none"\ndesc = "e"', 'type = "status"\nunit = "none"\n'
+             'desc = "e"\nfrom = "x"', "unknown key 'from' in signal #1"),
+            ("[cockpit]\nsignals", "[cockpit]\nsignal", "unknown key cockpit.signal"),
+            ("can_max = 2\n", "can_max = 2\ncan_maximum = 3\n", ":3: unknown key can_maximum"),
+        ):
+            with self.subTest(new=new):
+                self.refused(old, new, message)
+
+    def test_unknown_tables(self) -> None:
+        for extra, message in (("\n[retird]\nnode_ids = [5]\n", "unknown key retird (did you "
+                                "mean 'retired'?)"),
+                               ("\n[lora]\nitem = []\n", "unknown key lora.item"),
+                               ("\n[[frames]]\nid = 1\n", "unknown key frames")):
+            with self.subTest(extra=extra):
+                with self.assertRaises(lbrgen.CatalogError) as e:
+                    load_text(GOOD + extra)
+                self.assertIn(message, str(e.exception))
+                self.assertIn("catalog.toml:", str(e.exception))  # the line is named
+
+
+class BusBudget(unittest.TestCase):
+    """The bus budget in lbrgen: the same sum and ceiling as test_plans.c."""
+
+    def test_reads_the_firmware_constants(self) -> None:
+        self.assertEqual(lbrgen.kconfig_bitrate(), 1000000)  # lbr_hw Kconfig default
+        self.assertEqual(lbrgen.frame_bits_worst(8), 135)
+        self.assertEqual(lbrgen.frame_bits_worst(2), 75)
+
+    def test_load(self) -> None:
+        cat = load_text(GOOD)
+        per_node, total = lbrgen.bus_load(cat)
+        # FAST: 100 Hz x 135 bit; SLOW: 1 Hz x 1 byte (65 bit); health once a
+        # second: heartbeat (75) + 12 pages x 135 per node; time sync 2 x 10 x 135.
+        self.assertEqual(per_node, {"sensor": 13500 + 65 + 75 + 12 * 135, "hub": 75 + 12 * 135})
+        self.assertEqual(total, sum(per_node.values()) + 2 * 10 * 135)
+
+    def test_fast_frame_over_budget(self) -> None:
+        # 4 x 1000 Hz x 135 bit is 54 % of 1 Mbit/s, over the 50 % ceiling.
+        many = GOOD.replace("rate_hz = 100\n", "rate_hz = 1000\n")
+        many = many.replace('{ name = "slow", signals = ["B"] }',
+                            '{ name = "slow", signals = ["B"] }, "x", "y", "z"')
+        for i, slot in enumerate(("x", "y", "z")):
+            many = many.replace("[[signal]]\nname = \"EVENT\"",
+                                f"[[frame]]\nid = 0x{0x110 + i:03X}\nname = \"F{i}\"\n"
+                                f"sender = \"sensor\"\nslot = \"{slot}\"\nrate_hz = 1000\n"
+                                f"signals = [{{ name = \"X{i}\", id = 0x{0x10 + i:04X}, "
+                                "unit = \"rpm\", enc = \"u32\", desc = \"x\" }, "
+                                f"{{ name = \"Y{i}\", id = 0x{0x20 + i:04X}, "
+                                "unit = \"rpm\", enc = \"u32\", desc = \"y\" }]\n\n"
+                                "[[signal]]\nname = \"EVENT\"", 1)
+        with self.assertRaises(lbrgen.CatalogError) as e:
+            load_text(many)
+        self.assertIn("CAN bus budget", str(e.exception))
+        self.assertIn("over the 50% ceiling", str(e.exception))
+        # One such frame fits at 1 Mbit/s, but not at 250 kbit/s.
+        one = GOOD.replace("rate_hz = 100\n", "rate_hz = 1000\n")
+        load_text(one)
+        with self.assertRaises(lbrgen.CatalogError) as e:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "catalog.toml"
+                p.write_text(one, encoding="ascii")
+                lbrgen.load(p, bitrate=250000)
+        self.assertIn("of 250 kbit/s", str(e.exception))
+
+    def test_real_catalog_fits(self) -> None:
+        car = Path(__file__).resolve().parents[2] / "car" / "catalog.toml"
+        if not car.exists():
+            self.skipTest("no car catalog next to this LBRLib")
+        _, total = lbrgen.bus_load(lbrgen.load(car))
+        self.assertLessEqual(total, lbrgen.kconfig_bitrate() // 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

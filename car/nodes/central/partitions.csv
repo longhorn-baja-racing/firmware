@@ -1,6 +1,13 @@
-# Name,   Type, SubType, Offset,   Size
-nvs,      data, nvs,     0x9000,   0x6000
-otadata,  data, ota,     0xf000,   0x2000
-phy_init, data, phy,     0x11000,  0x1000
-ota_0,    app,  ota_0,   0x20000,  0x1E0000
-ota_1,    app,  ota_1,   0x200000, 0x1E0000
+# The Central: ESP32-C5-WROOM-1-N16R8, 16 MB flash. Two app slots for
+# updates over WiFi or USB, with rollback if a new image never confirms itself
+# healthy. coredump: the last panic's core dump (ELF), kept until read; see
+# docs/deploying.md, "6. If something goes wrong". About 1.6 MB stays free.
+# The central_s3 bench target uses this table too (an S3 board with 16 MB).
+# Changing this table needs one USB flash of the board (docs/deploying.md).
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x6000
+otadata,  data, ota,      0xf000,   0x2000
+phy_init, data, phy,      0x11000,  0x1000
+ota_0,    app,  ota_0,    0x20000,  0x700000
+ota_1,    app,  ota_1,    0x720000, 0x700000
+coredump, data, coredump, 0xE20000, 0x40000

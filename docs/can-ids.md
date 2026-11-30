@@ -214,8 +214,9 @@ Central itself), dlc u8, data[8]` (zero padded). See `docs/protocol.md`.
 
 Worst-case standard frame size (11-bit id, 8 data bytes, maximum bit stuffing, interframe space)
 is **135 bits**. The load is fixed by the frame table: a node can only send its own frames at their
-rates, which `lbr_node_config_validate` enforces at boot. The host tests check the whole bus
-against a **system ceiling of 50 %** (DAQ-WIRING.md).
+rates, which `lbr_node_config_validate` enforces at boot. `lbrgen.py` refuses a catalog over
+the **system ceiling of 50 %** (DAQ-WIRING.md) at the configured bit rate, and the host tests
+check the whole bus against it again.
 
 The bus runs classic CAN at **1 Mbit/s** (`CONFIG_LBR_CAN_BITRATE`, protocol v6). The 2027 layout
 adds an IMU and wheel speed at 100 Hz on every hub, which would be about 60 % of 500 kbit/s,

@@ -183,7 +183,7 @@ With ESP-IDF v6.1 exported:
 ```sh
 cd car/nodes/powertrain
 idf.py build
-idf.py -p /dev/ttyUSB0 flash monitor
+idf.py -p /dev/ttyACM0 flash monitor     # the C5 boards enumerate as ttyACM (built-in USB)
 ```
 
 Pins are `menuconfig` settings that default to unset; the firmware refuses to drive an unset pin

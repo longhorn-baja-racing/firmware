@@ -1,6 +1,6 @@
 # Settings shared by every LBR node (listed first in each node's
 # SDKCONFIG_DEFAULTS; a node's own sdkconfig.defaults overrides these).
-# The chip (CONFIG_IDF_TARGET) is set per node: esp32 or esp32c5.
+# The chip (CONFIG_IDF_TARGET) is set per node: esp32c5 (the car), esp32s3 (pit).
 CONFIG_FREERTOS_HZ=1000
 
 # Hung tasks reset the node; the reset reason is reported next boot.
@@ -17,16 +17,24 @@ CONFIG_ESP_BROWNOUT_DET=y
 # IRAM_ATTR for this.
 CONFIG_TWAI_ISR_CACHE_SAFE=y
 
-# Modules on the shortlist carry 4 MB flash (confirm with the board set, #15).
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# ESP32-C5-WROOM-1-N8R8 boards: 8 MB flash. The Central (N16R8) sets 16 MB;
+# the pit receiver (Heltec WiFi LoRa 32 V3, ESP32-S3FN8) has 8 MB.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 
 # Firmware updates over CAN (docs/deploying.md): two app slots, and the
 # bootloader rolls a new image back unless it confirms itself
-# (lbrlib/components/update). The Central overrides the table file with its
-# own; the cockpit overrides it with one large slot (USB updates only).
+# (lbrlib/components/lbr_core/update). The Central, the cockpit, and the pit
+# receiver override the table file with their own (partitions.csv in their
+# app directory). A board flashed with an older table needs one USB flash.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../partitions_ota.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# A panic leaves an ELF core dump (SHA-256 checked) in the coredump partition
+# of every table, so the crash can be read after the next boot: idf.py
+# coredump-info (docs/deploying.md, "6. If something goes wrong").
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_CHECK_BOOT=y
 
 # String literals are const (-Wwrite-strings) across the whole build.
 CONFIG_COMPILER_WARN_WRITE_STRINGS=y

@@ -86,8 +86,8 @@ replayed outputs as `Replay/<key>`, and compares them with the recorded ones. Se
 ```sh
 python3 dev/tools/lbr_deploy.py list
 python3 dev/tools/lbr_deploy.py build <node>
-python3 dev/tools/lbr_deploy.py usb <node> --port /dev/ttyUSB0
-python3 dev/tools/lbr_deploy.py can --port /dev/ttyUSB0     # every CAN node, through the Central
+python3 dev/tools/lbr_deploy.py usb <node> --port /dev/ttyACM0
+python3 dev/tools/lbr_deploy.py can --port /dev/ttyACM0     # every CAN node, through the Central
 ```
 
 The release checklist is [`docs/deploying.md`](../../docs/deploying.md).

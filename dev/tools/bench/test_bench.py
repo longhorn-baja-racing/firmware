@@ -154,22 +154,25 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.levels(usb, "esp32c5"), {("LBR_GPS_RX_GPIO", "warn"),
                                                        ("LBR_GPS_TX_GPIO", "error")})
         uart = raw(LBR_GPS_RX_GPIO=12, LBR_GPS_TX_GPIO=13)  # console on UART0 (the default)
+        # The C5's USB pins stay errors: every C5 board is flashed through them.
         self.assertEqual(self.levels(uart, "esp32c5"), {("LBR_GPS_RX_GPIO", "error"),
-                                                        ("LBR_GPS_TX_GPIO", "warn")})
+                                                        ("LBR_GPS_TX_GPIO", "error")})
+        self.assertEqual(self.levels(raw(LBR_GPS_TX_GPIO=20), "esp32s3"),
+                         {("LBR_GPS_TX_GPIO", "warn")})  # the S3 is flashed over UART0
 
     def test_esp32_input_only(self):
         got = self.levels(raw(LBR_CAN_TX_GPIO=34, LBR_CAN_RX_GPIO=35), "esp32")
         self.assertEqual(got, {("LBR_CAN_TX_GPIO", "error")})  # RX may be input-only
 
     def test_duplicates_and_shared_spi(self):
-        shared = raw(LBR_SD_BUS_SPI=True, LBR_SD_SPI_SCLK_GPIO=6, LBR_SD_SPI_MOSI_GPIO=7,
+        shared = raw(LBR_SD_BUS_SPI=True, LBR_SD_SPI_SCLK_GPIO=6, LBR_SD_SPI_MOSI_GPIO=5,
                      LBR_SD_SPI_MISO_GPIO=8, LBR_SD_SPI_CS_GPIO=9, LBR_LORA_SCLK_GPIO=6,
-                     LBR_LORA_MOSI_GPIO=7, LBR_LORA_MISO_GPIO=8, LBR_LORA_CS_GPIO=10)
+                     LBR_LORA_MOSI_GPIO=5, LBR_LORA_MISO_GPIO=8, LBR_LORA_CS_GPIO=10)
         self.assertEqual(self.levels(shared, "esp32c5"), set())
         bad = dict(shared, LBR_LORA_CS_GPIO="9")  # one CS for two devices
         self.assertEqual(self.levels(bad, "esp32c5"), {("LBR_SD_SPI_CS_GPIO", "error"),
                                                       ("LBR_LORA_CS_GPIO", "error")})
-        own_bus = dict(shared, LBR_LORA_SCLK_GPIO="2")  # the C5 has no second free SPI host
+        own_bus = dict(shared, LBR_LORA_SCLK_GPIO="4")  # the C5 has no second free SPI host
         self.assertIn(("LBR_LORA_SCLK_GPIO", "error"), self.levels(own_bus, "esp32c5"))
         self.assertEqual(self.levels(own_bus, "esp32s3"), set())  # the S3 has one
 
@@ -179,6 +182,25 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(got, {("LBR_GPS_RX_GPIO", "error"), ("LBR_GPS_TX_GPIO", "error"),
                                ("LBR_CAN_TX_QUEUE_LEN", "error")})
 
+    def test_c5_module_pins(self):
+        # ESP32-C5-WROOM-1 N8R8/N16R8: 15 = PSRAM CS, 16..22 = flash, 13/14 = USB.
+        for gpio in range(13, 23):
+            got = self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5")
+            self.assertEqual(got, {("LBR_GPS_RX_GPIO", "error")}, "GPIO %d" % gpio)
+        for gpio in (2, 3, 7, 25, 26, 27, 28):  # strapping pins: allowed, with a warning
+            got = self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5")
+            self.assertEqual(got, {("LBR_GPS_RX_GPIO", "warn")}, "GPIO %d" % gpio)
+        boot = settings.check(ENTRIES, raw(LBR_GPS_RX_GPIO=28), "esp32c5")
+        self.assertIn("download mode", boot[0]["text"])
+        # The Central (console on USB): UART0 TX is allowed with a warning about the ROM text.
+        u0 = dict(raw(LBR_CAN_TX_GPIO=11), ESP_CONSOLE_USB_SERIAL_JTAG="y")
+        got = settings.check(ENTRIES, u0, "esp32c5")
+        self.assertEqual([i["level"] for i in got], ["warn"])
+        self.assertIn("U0TXD", got[0]["text"])
+        for gpio in (0, 1, 4, 5, 6, 8, 9, 10, 23, 24):  # free on the module
+            self.assertEqual(self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5"), set(),
+                             "GPIO %d" % gpio)
+
     def test_wifi_and_misc(self):
         got = self.levels(raw(LBR_WIFI_PASSWORD="short", LBR_WIFI_CHANNEL=36, LBR_SENSOR_SIM=True,
                               LBR_CAN_BITRATE=250000), "esp32s3")
@@ -186,6 +208,100 @@ class CheckTest(unittest.TestCase):
                                ("LBR_SENSOR_SIM", "warn"), ("LBR_CAN_BITRATE", "warn")})
         ok5 = raw(LBR_WIFI_PASSWORD="", LBR_WIFI_CHANNEL=36, LBR_WIFI_5GHZ=True)
         self.assertEqual(self.levels(ok5, "esp32c5"), set())
+
+
+class DeployChecksTest(unittest.TestCase):
+    """lbr_deploy.py's settings checks on a scratch copy of car/nodes."""
+
+    def setUp(self):
+        import lbr_deploy
+        self.d = lbr_deploy
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_nodes = lbr_deploy.NODES
+        lbr_deploy.NODES = self.tmp.name
+        for app in {v[0] for v in lbr_deploy.TARGETS.values()}:
+            os.makedirs(os.path.join(self.tmp.name, app))
+
+    def tearDown(self):
+        self.d.NODES = self.old_nodes
+        self.tmp.cleanup()
+
+    def write(self, rel, text):
+        with open(os.path.join(self.tmp.name, rel), "w") as f:
+            f.write(text)
+
+    def test_bitrate_from_kconfig(self):
+        self.assertEqual(self.d.kconfig_default("LBR_CAN_BITRATE"), 1000000)
+
+    def test_stale_bitrate_refused(self):
+        self.write("central/sdkconfig", "CONFIG_LBR_CAN_BITRATE=500000\n")
+        self.write("stress/sdkconfig", "CONFIG_LBR_CAN_BITRATE=1000000\n")
+        errors, warnings = self.d.config_problems(["central"], built=False)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("CONFIG_LBR_CAN_BITRATE=500000", errors[0])
+        self.assertIn("menuconfig central", errors[0])
+        self.assertEqual(warnings, [])
+        # Another target's stale config is a warning only.
+        errors, warnings = self.d.config_problems(["stress"], built=False)
+        self.assertEqual((len(errors), len(warnings)), (0, 1))
+        # The cockpit is not on CAN: its bit rate does not matter.
+        self.write("central/sdkconfig", "CONFIG_LBR_CAN_BITRATE=1000000\n")
+        self.write("cockpit/sdkconfig", "CONFIG_LBR_CAN_BITRATE=500000\n")
+        self.assertEqual(self.d.config_problems(["cockpit"], built=False), ([], []))
+
+    def test_built_config_wins(self):
+        # can deploys images: what they were built with is the build's record.
+        self.write("stress/sdkconfig", "CONFIG_LBR_CAN_BITRATE=1000000\n")
+        os.makedirs(os.path.join(self.tmp.name, "stress", "build", "config"))
+        self.write("stress/build/config/sdkconfig.json", '{"LBR_CAN_BITRATE": 250000}')
+        errors, _ = self.d.config_problems(["stress"], built=True)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self.d.config_problems(["stress"], built=False), ([], []))
+
+    def test_links_must_agree(self):
+        self.write("central/sdkconfig", 'CONFIG_LBR_LORA_FREQ_HZ=915000000\n'
+                   'CONFIG_LBR_WIFI_PASSWORD="secret-one"\n')
+        self.write("pit/sdkconfig", "CONFIG_LBR_LORA_FREQ_HZ=868000000\n")
+        self.write("cockpit/sdkconfig", 'CONFIG_LBR_WIFI_PASSWORD="secret-two"\n')
+        errors, _ = self.d.config_problems(["central", "pit", "cockpit"], built=False)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("LORA_FREQ_HZ 915000000 vs 868000000", errors[0])
+        self.assertNotIn("secret", errors[1])  # passwords are never printed
+        errors, warnings = self.d.config_problems(["pit"], built=False)
+        self.assertEqual((len(errors), len(warnings)), (0, 1))
+
+    def test_hardware_overlay(self):
+        self.write("stress/sdkconfig.hardware",
+                   'CONFIG_LBR_CAN_TX_GPIO=23\nCONFIG_LBR_CAN_RX_GPIO=24\n'
+                   '# CONFIG_LBR_SENSOR_SIM is not set\nCONFIG_LBR_STRESS_ZERO_UV="1,2"\n')
+        self.assertIn("-DLBR_SDKCONFIG_EXTRA=" + os.path.join(self.tmp.name, "stress",
+                                                              "sdkconfig.hardware"),
+                      self.d.idf_defines("stress"))
+        self.assertIn("-DLBR_SDKCONFIG_EXTRA=", self.d.idf_defines("powertrain"))  # cleared
+        corner = [x for x in self.d.idf_defines("corner_fr") if "EXTRA" in x][0]
+        self.assertTrue(corner.endswith("fr.defaults"))
+        self.write("stress/sdkconfig", "CONFIG_LBR_CAN_TX_GPIO=-1\nCONFIG_LBR_CAN_RX_GPIO=24\n"
+                   "CONFIG_LBR_SENSOR_SIM=y\nCONFIG_LBR_STRESS_ZERO_UV=\"\"\n")
+        errors, _ = self.d.config_problems(["stress"], built=False)
+        self.assertEqual(len(errors), 1)
+        for text in ("CONFIG_LBR_CAN_TX_GPIO: wanted 23, has -1", "--sync-hardware",
+                     "CONFIG_LBR_SENSOR_SIM: wanted not set, has y"):
+            self.assertIn(text, errors[0])
+        self.assertNotIn("CAN_RX", errors[0])
+        # A setting the sdkconfig lacks comes from the defaults at the next build: not
+        # a reason to refuse before it, only after it (then the app has no such setting).
+        self.write("stress/sdkconfig.hardware", "CONFIG_LBR_CAN_RX_GPIO=24\nCONFIG_LBR_NEW_GPIO=5\n")
+        self.assertEqual(self.d.config_problems(["stress"], False, pre_build=True), ([], []))
+        self.assertIn("CONFIG_LBR_NEW_GPIO: wanted 5, has not set",
+                      self.d.config_problems(["stress"], False)[0][0])
+        self.write("stress/sdkconfig.hardware",
+                   'CONFIG_LBR_CAN_TX_GPIO=23\nCONFIG_LBR_CAN_RX_GPIO=24\n'
+                   '# CONFIG_LBR_SENSOR_SIM is not set\nCONFIG_LBR_STRESS_ZERO_UV="1,2"\n')
+        self.d.sync_hardware("stress")
+        self.assertEqual(self.d.config_problems(["stress"], built=False), ([], []))
+        with open(os.path.join(self.tmp.name, "stress", "sdkconfig")) as f:
+            self.assertIn('# CONFIG_LBR_SENSOR_SIM is not set\nCONFIG_LBR_STRESS_ZERO_UV="1,2"\n',
+                          f.read())
 
 
 class ParsingTest(unittest.TestCase):
