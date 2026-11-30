@@ -3,11 +3,14 @@
 /* ST ISM330DHCX register values and conversions (lbr/part_ism330dhcx.h). */
 
 /* Bus-mode settings first (datasheet section 7, note under Table 18), then
- * the data path, then the sensors on. */
+ * the data path and its filters, then the sensors on. */
 const lbr_ism330dhcx_write_t lbr_ism330dhcx_config[LBR_ISM330DHCX_CONFIG_WRITES] = {
     {LBR_ISM330DHCX_CTRL9_XL, LBR_ISM330DHCX_CTRL9_XL_VALUE},
     {LBR_ISM330DHCX_CTRL4_C, LBR_ISM330DHCX_CTRL4_C_VALUE},
     {LBR_ISM330DHCX_CTRL3_C, LBR_ISM330DHCX_CTRL3_C_VALUE},
+    {LBR_ISM330DHCX_CTRL6_C, LBR_ISM330DHCX_CTRL6_C_VALUE},
+    {LBR_ISM330DHCX_CTRL7_G, LBR_ISM330DHCX_CTRL7_G_VALUE},
+    {LBR_ISM330DHCX_CTRL8_XL, LBR_ISM330DHCX_CTRL8_XL_VALUE},
     {LBR_ISM330DHCX_CTRL1_XL, LBR_ISM330DHCX_CTRL1_XL_VALUE},
     {LBR_ISM330DHCX_CTRL2_G, LBR_ISM330DHCX_CTRL2_G_VALUE},
 };
@@ -18,6 +21,13 @@ bool lbr_ism330dhcx_config_ok(const uint8_t ctrl1_to_4[4])
            ctrl1_to_4[1] == LBR_ISM330DHCX_CTRL2_G_VALUE &&
            ctrl1_to_4[2] == LBR_ISM330DHCX_CTRL3_C_VALUE &&
            ctrl1_to_4[3] == LBR_ISM330DHCX_CTRL4_C_VALUE;
+}
+
+bool lbr_ism330dhcx_filters_ok(const uint8_t ctrl6_to_8[3])
+{
+    return ctrl6_to_8[0] == LBR_ISM330DHCX_CTRL6_C_VALUE &&
+           ctrl6_to_8[1] == LBR_ISM330DHCX_CTRL7_G_VALUE &&
+           ctrl6_to_8[2] == LBR_ISM330DHCX_CTRL8_XL_VALUE;
 }
 
 float lbr_ism330dhcx_accel_m_per_s2(int16_t raw)
