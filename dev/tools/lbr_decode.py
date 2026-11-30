@@ -18,6 +18,8 @@ Usage:
   lbr_decode.py csv FILE.lbr [--out FILE.csv]
   lbr_decode.py stream FILE [--json]
   lbr_decode.py serial PORT [--baud N] [--cmd "STAT"|"LIST"|"DUMP name"] [--out FILE]
+      (--baud only matters on a UART0 bridge, e.g. central_s3; the car Central's
+      USB-C is the C5's native USB, which ignores it)
   lbr_decode.py --selftest [FIXTURES_DIR]
 """
 
@@ -914,7 +916,9 @@ def main():
     ap.add_argument("mode", nargs="?", choices=["log", "csv", "stream", "serial"])
     ap.add_argument("target", nargs="?")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--baud", type=int, default=921600)
+    ap.add_argument("--baud", type=int, default=921600,
+                    help="serial: UART0 boards (central_s3, CONFIG_LBR_USB_BAUD); the car "
+                         "Central's native USB ignores it")
     ap.add_argument("--cmd")
     ap.add_argument("--out")
     args = ap.parse_args()

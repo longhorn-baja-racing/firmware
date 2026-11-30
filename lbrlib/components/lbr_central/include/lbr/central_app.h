@@ -17,7 +17,7 @@
  *
  * A part on the Central (the chassis IMU) is bound like on any node:
  *
- *     static void init(lbr_node *n) { lbr_bind(n, CENTRAL_SLOT_CHASSIS, &bno085, &imu); }
+ *     static void init(lbr_node *n) { lbr_bind(n, CENTRAL_SLOT_CHASSIS, &lbr_bno085, &imu); }
  *     LBR_CENTRAL_MAIN(&lbr_plan_central, .logic = &car_logic, .init = init);
  *
  * The Central (README "Central Controller"):

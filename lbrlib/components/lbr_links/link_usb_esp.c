@@ -3,9 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "driver/uart.h"
-#include "driver/uart_vfs.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -21,15 +20,38 @@
 #include "lbr/transport_links.h"
 #include "sdkconfig.h"
 
+#if CONFIG_LBR_USB_LINK_USB_SERIAL_JTAG
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#else
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
+#endif
+
 /*
- * USB serial link on UART0 (through the board's USB-UART bridge). Every byte
- * the Central writes is a COBS frame + 0x00, including log text, so a host
- * reader never has to separate binary from text. Telemetry never blocks: a
- * frame that does not fit in the UART TX buffer is dropped and counted. Log
- * dumps are bulk transfers and wait for buffer space instead.
+ * USB serial link: the chip's built-in USB-Serial-JTAG (the 2027 boards'
+ * USB-C on the C5's own USB pins), or UART0 through a USB-UART bridge (the
+ * central_s3 bench board), CONFIG_LBR_USB_LINK_*. Every byte the Central
+ * writes is a COBS frame + 0x00, including log text, so a host reader never
+ * has to separate binary from text. Telemetry never blocks: a frame that
+ * does not fit in the TX buffer is dropped and counted, and a frame is
+ * queued whole or not at all. Log dumps are bulk transfers and wait for
+ * buffer space instead (giving up after BULK_WAIT_US if nobody reads).
+ *
+ * Frames stay whole on both ports:
+ *   UART0: uart_get_tx_buffer_free_size() says whether the frame fits
+ *     before it is written;
+ *   USB-Serial-JTAG: the ESP-IDF v6.1 driver has no free-space query, but
+ *     usb_serial_jtag_write_bytes() hands the frame to one xRingbufferSend()
+ *     on a byte ring buffer, which stores every byte or none (it waits up to
+ *     the timeout for room, then fails without writing). With a timeout of 0
+ *     it returns the frame's length or 0, never part of it.
+ * Console writes (printf, stdio) go through the same driver, so they queue
+ * whole too and cannot land inside a frame. The console (ESP_CONSOLE_*) must
+ * be the link's port: the Central's sdkconfig.defaults picks USB-Serial-JTAG,
+ * the central_s3 overlay UART0.
  */
 
-#define UART_PORT     UART_NUM_0
 #define RX_BUF        1024
 #define CMD_LINE_MAX  768 /* a firmware-update DATA line (lbr/update.h) */
 #define UPD_REPLY_MAX 256
@@ -38,6 +60,80 @@
 #define DUMP_READ     4096
 #define DUMP_REC_DATA 200
 #define LOG_LINE_MAX  200
+#define BULK_WAIT_US  2000000 /* a dump stalled this long: the host has gone */
+
+#if CONFIG_LBR_USB_LINK_USB_SERIAL_JTAG
+#define PORT_NAME "USB-Serial-JTAG"
+#if !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#define PORT_CONSOLE_ELSEWHERE 1
+#endif
+
+static bool port_install(void)
+{
+    usb_serial_jtag_driver_config_t cfg = {
+        .tx_buffer_size = CONFIG_LBR_USB_TX_BUFFER_KB * 1024,
+        .rx_buffer_size = RX_BUF,
+    };
+    return usb_serial_jtag_driver_install(&cfg) == ESP_OK;
+}
+
+/* Queue all n bytes, or none; never waits (see above). */
+static bool port_try_write(const uint8_t *p, size_t n)
+{
+    return usb_serial_jtag_write_bytes(p, n, 0) == (int)n;
+}
+
+static bool port_read_byte(uint8_t *c)
+{
+    return usb_serial_jtag_read_bytes(c, 1, portMAX_DELAY) == 1;
+}
+
+static void port_take_console(void)
+{
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED
+    usb_serial_jtag_vfs_use_driver();
+#endif
+}
+#else
+#define PORT_NAME "UART0"
+#define UART_PORT UART_NUM_0
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_NONE
+#define PORT_CONSOLE_ELSEWHERE 1
+#endif
+
+static bool port_install(void)
+{
+    uart_config_t cfg = {
+        .baud_rate  = CONFIG_LBR_USB_BAUD,
+        .data_bits  = UART_DATA_8_BITS,
+        .parity     = UART_PARITY_DISABLE,
+        .stop_bits  = UART_STOP_BITS_1,
+        .flow_ctrl  = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    return uart_driver_install(UART_PORT, RX_BUF, CONFIG_LBR_USB_TX_BUFFER_KB * 1024, 0, NULL, 0) ==
+               ESP_OK &&
+           uart_param_config(UART_PORT, &cfg) == ESP_OK;
+}
+
+/* Queue all n bytes, or none; never waits: the TX buffer has room for them. */
+static bool port_try_write(const uint8_t *p, size_t n)
+{
+    size_t free_bytes = 0;
+    uart_get_tx_buffer_free_size(UART_PORT, &free_bytes);
+    return free_bytes >= n && uart_write_bytes(UART_PORT, p, n) == (int)n;
+}
+
+static bool port_read_byte(uint8_t *c)
+{
+    return uart_read_bytes(UART_PORT, c, 1, portMAX_DELAY) == 1;
+}
+
+static void port_take_console(void)
+{
+    uart_vfs_dev_use_driver(UART_PORT);
+}
+#endif
 
 static lbr_link_hooks_t  s_hooks;
 static lbr_transport_t   s_link;
@@ -66,16 +162,16 @@ static int usb_write(const uint8_t *pkt, size_t len, bool wait)
     size_t n   = lbr_cobs_encode(s_pkt_copy, len, s_enc, sizeof s_enc - 1);
     s_enc[n++] = 0x00;
 
-    size_t free_bytes = 0;
-    uart_get_tx_buffer_free_size(UART_PORT, &free_bytes);
-    while (wait && free_bytes < n) {
+    bool    ok      = port_try_write(s_enc, n);
+    int64_t give_up = esp_timer_get_time() + BULK_WAIT_US;
+    while (wait && !ok && esp_timer_get_time() < give_up) {
         xSemaphoreGive(s_tx_lock);
         vTaskDelay(1);
         xSemaphoreTake(s_tx_lock, portMAX_DELAY);
-        uart_get_tx_buffer_free_size(UART_PORT, &free_bytes);
+        ok = port_try_write(s_enc, n);
     }
     int rc = -1;
-    if (free_bytes >= n && uart_write_bytes(UART_PORT, s_enc, n) == (int)n) {
+    if (ok) {
         s_seq++;
         atomic_fetch_add(&s_sent, 1);
         atomic_fetch_add(&s_bytes, (unsigned)n);
@@ -180,6 +276,7 @@ static void do_dump(const char *name, uint32_t offset)
             break;
         }
         lbr_pkt_builder_t b;
+        bool              sent = true;
         lbr_pkt_begin(&b, pkt, sizeof pkt, LBR_LINK_USB, LBR_NODE_CENTRAL, 0, lbr_time_now_us());
         for (int pos = 0; pos < n; pos += DUMP_REC_DATA) {
             uint8_t rec[4 + DUMP_REC_DATA];
@@ -187,13 +284,18 @@ static void do_dump(const char *name, uint32_t offset)
             lbr_put_u32(rec, offset + (uint32_t)pos);
             memcpy(rec + 4, buf + pos, len);
             if (!lbr_pkt_add(&b, LBR_REC_FILE_CHUNK, rec, 4 + len)) {
-                usb_write(pkt, lbr_pkt_finish(&b), true);
+                sent = sent && usb_write(pkt, lbr_pkt_finish(&b), true) == 0;
                 lbr_pkt_begin(&b, pkt, sizeof pkt, LBR_LINK_USB, LBR_NODE_CENTRAL, 0,
                               lbr_time_now_us());
                 lbr_pkt_add(&b, LBR_REC_FILE_CHUNK, rec, 4 + len);
             }
         }
-        usb_write(pkt, lbr_pkt_finish(&b), true);
+        sent = sent && usb_write(pkt, lbr_pkt_finish(&b), true) == 0;
+        if (!sent) {
+            /* Nobody is reading (a USB host that went away): stop, with no
+             * FILE_END, so a cut download never looks complete. */
+            return;
+        }
         crc = lbr_crc32_update(crc, buf, (size_t)n);
         offset += (uint32_t)n;
     }
@@ -249,7 +351,7 @@ static void rx_task(void *arg)
     size_t      len = 0;
     for (;;) {
         uint8_t c;
-        if (uart_read_bytes(UART_PORT, &c, 1, portMAX_DELAY) != 1) {
+        if (!port_read_byte(&c)) {
             continue;
         }
         if (c == '\n' || c == '\r') {
@@ -269,27 +371,23 @@ static void rx_task(void *arg)
 
 lbr_transport_t *lbr_link_usb_start(const lbr_link_hooks_t *hooks)
 {
-    s_hooks           = *hooks;
-    s_tx_lock         = xSemaphoreCreateMutex();
-    uart_config_t cfg = {
-        .baud_rate  = CONFIG_LBR_USB_BAUD,
-        .data_bits  = UART_DATA_8_BITS,
-        .parity     = UART_PARITY_DISABLE,
-        .stop_bits  = UART_STOP_BITS_1,
-        .flow_ctrl  = UART_HW_FLOWCTRL_DISABLE,
-        .source_clk = UART_SCLK_DEFAULT,
-    };
-    if (s_tx_lock == NULL ||
-        uart_driver_install(UART_PORT, RX_BUF, CONFIG_LBR_USB_TX_BUFFER_KB * 1024, 0, NULL, 0) !=
-            ESP_OK ||
-        uart_param_config(UART_PORT, &cfg) != ESP_OK ||
+    s_hooks   = *hooks;
+    s_tx_lock = xSemaphoreCreateMutex();
+    if (s_tx_lock == NULL || !port_install() ||
         xTaskCreate(rx_task, "lbr_usb_rx", RX_TASK_STACK, NULL, 5, NULL) != pdPASS) {
         return NULL;
     }
     /* Route console writes (printf, stdio) through the driver too, so they
      * queue whole and cannot land in the middle of a COBS frame. */
-    uart_vfs_dev_use_driver(UART_PORT);
+    port_take_console();
     atomic_store(&s_ready, true);
+#ifdef PORT_CONSOLE_ELSEWHERE
+    /* On the link itself: the console is the port this warning cannot reach. */
+    static const char warn[] = "WARN the console (ESP_CONSOLE_*) is not on " PORT_NAME
+                               ": boot and panic messages go elsewhere";
+    send_record(LBR_REC_TEXT, (const uint8_t *)warn, sizeof warn - 1, false);
+    ESP_LOGW("lbr_usb", "%s", warn);
+#endif
     s_link = (lbr_transport_t){
         .name      = "usb",
         .kind      = LBR_LINK_USB,

@@ -1,13 +1,39 @@
 menu "LBR live links (Central)"
 
     menu "USB serial link"
+        choice LBR_USB_LINK_PORT
+            prompt "Port"
+            default LBR_USB_LINK_USB_SERIAL_JTAG if SOC_USB_SERIAL_JTAG_SUPPORTED
+            default LBR_USB_LINK_UART0
+            help
+                Where the host's USB cable ends up. Frames are COBS-encoded
+                packets (packet.h); see dev/tools/lbr_decode.py serial for a
+                host-side reader. Set the ESP-IDF console (ESP_CONSOLE_*) to
+                the same port, so boot and panic messages arrive there too
+                (the Central's sdkconfig.defaults does).
+
+            config LBR_USB_LINK_USB_SERIAL_JTAG
+                bool "Built-in USB-Serial-JTAG (USB-C on the chip's own USB pins)"
+                depends on SOC_USB_SERIAL_JTAG_SUPPORTED
+                help
+                    The 2027 Central board: USB-C wired to the ESP32-C5
+                    module's native USB (GPIO 13/14). A USB CDC port on the
+                    host (VID 0x303A); the baud rate is ignored.
+
+            config LBR_USB_LINK_UART0
+                bool "UART0 through a USB-UART bridge chip"
+                help
+                    Dev boards with a CP210x/CH34x bridge on UART0 (the
+                    central_s3 bench board).
+        endchoice
+
         config LBR_USB_BAUD
             int "UART0 baud rate"
+            depends on LBR_USB_LINK_UART0
             default 921600
             help
-                The ESP32 talks to the host through its USB-UART bridge on
-                UART0. Frames are COBS-encoded packets (packet.h); see
-                dev/tools/lbr_decode.py serial for a host-side reader.
+                The rate between UART0 and the board's USB-UART bridge; the
+                host opens the port at the same rate.
 
         config LBR_USB_TX_BUFFER_KB
             int "TX buffer (KiB)"

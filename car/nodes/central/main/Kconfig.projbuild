@@ -1,0 +1,71 @@
+menu "LBR central: chassis IMU (BNO085)"
+
+    config LBR_CENTRAL_IMU_SDA_GPIO
+        int "BNO085 I2C SDA GPIO"
+        range -1 48
+        default -1
+        help
+            I2C0 data line to the BNO085 (HOST_SDA, pin 20). -1 = not
+            configured: the chassis slot reports SENSOR_FAULT and retries
+            every 2 s. Pin TBD from the Central's schematic. The BNO085
+            needs PS0 and PS1 tied to ground for I2C and 2..4 kOhm pull-ups
+            on SDA and SCL (BNO08X data sheet 1.2.2).
+
+    config LBR_CENTRAL_IMU_SCL_GPIO
+        int "BNO085 I2C SCL GPIO"
+        range -1 48
+        default -1
+        help
+            I2C0 clock line to the BNO085 (HOST_SCL, pin 19), 400 kHz. The
+            part stretches the clock while it has nothing to send. -1 = not
+            configured.
+
+    config LBR_CENTRAL_IMU_INT_GPIO
+        int "BNO085 H_INTN GPIO (-1 = poll)"
+        range -1 48
+        default -1
+        help
+            The hub's active-low "data ready" output (H_INTN, pin 14).
+            Optional but strongly recommended: with it each read takes only
+            what the hub has queued; without it a poll of an idle hub waits
+            in clock stretching for its next report, so each read takes at
+            most two transfers.
+
+    config LBR_CENTRAL_IMU_RST_GPIO
+        int "BNO085 NRST GPIO (-1 = reset over I2C)"
+        range -1 48
+        default -1
+        help
+            The hub's active-low reset (NRST, pin 11). Optional: without it
+            the driver resets the hub with the SHTP reset command, which a
+            hub stuck on the bus cannot hear.
+
+    config LBR_CENTRAL_IMU_ADDR
+        hex "BNO085 I2C address"
+        range 0x4A 0x4B
+        default 0x4A
+        help
+            0x4A with SA0 (pin 17) low, 0x4B with SA0 high (BNO08X data
+            sheet 1.2.2.1).
+
+    choice LBR_CENTRAL_IMU_ORIENTATION
+        prompt "Orientation report"
+        default LBR_CENTRAL_IMU_ROTATION_VECTOR
+        help
+            The SH-2 report behind CHASSIS_QUAT_W..Z (100 Hz).
+
+        config LBR_CENTRAL_IMU_ROTATION_VECTOR
+            bool "Rotation vector (accelerometer, gyroscope, magnetometer)"
+            help
+                Heading referenced to magnetic north: which way the car is
+                facing. Needs a calibrated magnetometer; steel and motor
+                currents near the Central disturb it.
+
+        config LBR_CENTRAL_IMU_GAME_ROTATION_VECTOR
+            bool "Game rotation vector (no magnetometer)"
+            help
+                Immune to magnetic disturbance, but the heading drifts
+                slowly and starts at an arbitrary angle every boot.
+    endchoice
+
+endmenu

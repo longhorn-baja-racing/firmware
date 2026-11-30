@@ -77,12 +77,14 @@ uint32_t lbr_nmea_unix_time(unsigned year, unsigned month, unsigned day, unsigne
                             unsigned min, unsigned sec);
 
 /* Hardware driver (sensor_gps_nmea_esp.c). uart_num, rx_gpio from Kconfig;
- * tx_gpio may be -1 (receive only). */
+ * tx_gpio may be -1 (receive only). ublox_config: set a u-blox M10 up at
+ * boot to `baud`, 10 Hz, GGA/RMC/GSA (lbr/part_ublox.h; needs tx_gpio). */
 typedef struct {
     int      uart_num;
     int      rx_gpio;
     int      tx_gpio;
     uint32_t baud;
+    bool     ublox_config;
 } lbr_gps_uart_cfg_t;
 
 void lbr_sensor_gps_nmea(lbr_sensor_t *out, const char *name, const lbr_signal_id_t *signals,

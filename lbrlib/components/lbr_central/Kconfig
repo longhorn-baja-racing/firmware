@@ -27,9 +27,29 @@ menu "LBR Central GPS"
     config LBR_GPS_BAUD
         int "GPS baud rate"
         range 4800 921600
+        default 115200 if LBR_GPS_UBLOX_CONFIG && LBR_GPS_TX_GPIO >= 0
         default 9600
         help
-            Module default is usually 9600. A 10 Hz fix rate with GGA, RMC,
-            and GSA needs at least 38400.
+            The rate the Central reads NMEA at. With the u-blox setup on, the
+            receiver is switched to it at boot; otherwise it must be what
+            the module already sends at (usually 9600). A 10 Hz fix rate
+            with GGA, RMC, and GSA needs at least 38400 (the u-blox setup
+            stays at 1 Hz below that); 115200 leaves room for the one GSA
+            per constellation a multi-GNSS receiver sends. Default: 115200
+            with the u-blox setup and a TX pin, else 9600.
+
+    config LBR_GPS_UBLOX_CONFIG
+        bool "Set up a u-blox M10 receiver at boot"
+        default y
+        help
+            The MAX-M10S has no flash: without backup power (V_BCKP) it
+            boots at 9600 baud and 1 Hz every time. With this on, the
+            Central sends it a UBX-CFG-VALSET (RAM and BBR layers) at 9600
+            and again at LBR_GPS_BAUD: UART1 at LBR_GPS_BAUD, 10 Hz, NMEA
+            GGA, RMC, and GSA on, GSV, GLL, and VTG off. It then listens at
+            LBR_GPS_BAUD, falls back to 9600 for a receiver that ignores
+            UBX (other makes: they keep working), and repeats the setup
+            whenever the NMEA stream stops for 3 s. Needs the GPS TX pin
+            (LBR_GPS_TX_GPIO); receive-only wiring skips it.
 
 endmenu

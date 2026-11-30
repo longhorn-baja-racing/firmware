@@ -327,6 +327,9 @@ def check(entries, values, chip):
             add("error", name, "%d is outside %d..%d" % (v, lo, hi))
 
     info = CHIPS.get(chip)
+    # The console (and on the Central the USB link, CONFIG_LBR_USB_LINK_*) on
+    # the chip's native USB: UART0 is free, the USB pins are not.
+    console_usb = values.get("ESP_CONSOLE_USB_SERIAL_JTAG") == "y"
     pins = {}
     for name in sorted(values):
         if not (name.startswith(PREFIX) and name.endswith("_GPIO")):
@@ -345,8 +348,13 @@ def check(entries, values, chip):
             add("error" if chip != "esp32" else "warn", name,
                 "GPIO %d belongs to the PSRAM%s" % (v, " on WROVER modules" if chip == "esp32" else
                                                      " (or octal flash) on modules that have it"))
-        elif v in info["uart0"]:
+        elif v in info["uart0"] and not console_usb:
             add("error", name, "GPIO %d is UART0: the console and the Central's USB link" % v)
+        elif v in info["uart0"]:
+            add("warn", name, "GPIO %d is UART0: the ROM prints its boot messages there" % v)
+        elif v in info["usb"] and console_usb:
+            add("error", name, "GPIO %d is the native USB port: the console and the Central's USB "
+                "link" % v)
         elif v in info["usb"]:
             add("warn", name, "GPIO %d is the chip's native USB port" % v)
         elif v in info["strapping"]:

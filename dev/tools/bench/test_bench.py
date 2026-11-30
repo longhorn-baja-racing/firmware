@@ -148,6 +148,15 @@ class CheckTest(unittest.TestCase):
                                ("LBR_SD_SPI_CS_GPIO", "warn"), ("LBR_SD_CD_GPIO", "warn"),
                                ("LBR_GPS_RX_GPIO", "error"), ("LBR_LORA_CS_GPIO", "error")})
 
+    def test_console_on_native_usb(self):
+        # The car's Central: console and USB link on the C5's USB-Serial-JTAG.
+        usb = dict(raw(LBR_GPS_RX_GPIO=12, LBR_GPS_TX_GPIO=13), ESP_CONSOLE_USB_SERIAL_JTAG="y")
+        self.assertEqual(self.levels(usb, "esp32c5"), {("LBR_GPS_RX_GPIO", "warn"),
+                                                       ("LBR_GPS_TX_GPIO", "error")})
+        uart = raw(LBR_GPS_RX_GPIO=12, LBR_GPS_TX_GPIO=13)  # console on UART0 (the default)
+        self.assertEqual(self.levels(uart, "esp32c5"), {("LBR_GPS_RX_GPIO", "error"),
+                                                        ("LBR_GPS_TX_GPIO", "warn")})
+
     def test_esp32_input_only(self):
         got = self.levels(raw(LBR_CAN_TX_GPIO=34, LBR_CAN_RX_GPIO=35), "esp32")
         self.assertEqual(got, {("LBR_CAN_TX_GPIO", "error")})  # RX may be input-only
