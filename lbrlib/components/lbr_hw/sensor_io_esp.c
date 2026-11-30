@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "driver/gpio.h"
+#include "driver/gpio_filter.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
@@ -13,6 +14,7 @@
 #include "lbr/board.h"
 #include "lbr/sensor_io.h"
 #include "sdkconfig.h"
+#include "soc/soc_caps.h"
 
 /*
  * Hardware side of the part-independent inputs (see lbr/sensor_io.h).
@@ -20,7 +22,14 @@
  * ADC1 is shared by every slot on the node, so the unit and its calibration
  * are created once, under a mutex made at construction time (app_main, before
  * any acquisition task runs). Pulse inputs count edges in an IRAM GPIO ISR,
- * so counting continues while flash is busy.
+ * so counting continues while flash is busy; each sits behind a hardware
+ * glitch filter (filter_ns=, default 500 ns): on the ESP32-C5 one of the 8
+ * flex filters, which pass a level only once it has held for the window, so
+ * spikes from the ignition never reach the edge counter.
+ *
+ * Every pin is checked against the chip before it is touched (lbr_pin_ok):
+ * a spec naming a flash, PSRAM, or USB pin fails the slot's init with the
+ * reason in the log.
  */
 
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -37,13 +46,14 @@ typedef struct {
 } pulse_cap_t;
 
 typedef struct {
-    lbr_io_chan_t  chan[LBR_SENSOR_MAX_SIGNALS];
-    adc_channel_t  adc_ch[LBR_SENSOR_MAX_SIGNALS];
-    pulse_cap_t    cap[LBR_SENSOR_MAX_SIGNALS];
-    lbr_io_pulse_t pulse[LBR_SENSOR_MAX_SIGNALS];
-    lbr_io_din_t   din[LBR_SENSOR_MAX_SIGNALS];
-    bool           parsed;
-    bool           ready;
+    lbr_io_chan_t               chan[LBR_SENSOR_MAX_SIGNALS];
+    adc_channel_t               adc_ch[LBR_SENSOR_MAX_SIGNALS];
+    pulse_cap_t                 cap[LBR_SENSOR_MAX_SIGNALS];
+    gpio_glitch_filter_handle_t filter[LBR_SENSOR_MAX_SIGNALS];
+    lbr_io_pulse_t              pulse[LBR_SENSOR_MAX_SIGNALS];
+    lbr_io_din_t                din[LBR_SENSOR_MAX_SIGNALS];
+    bool                        parsed;
+    bool                        ready;
 } io_ctx_t;
 
 static SemaphoreHandle_t         s_adc_lock;
@@ -128,6 +138,53 @@ static int input_pin(int8_t gpio, lbr_io_pull_t pull, gpio_int_type_t intr)
     return gpio_set_pull_mode((gpio_num_t)gpio, pull_mode(pull)) == ESP_OK ? 0 : -1;
 }
 
+/* The glitch filter in front of pulse channel i (once; kept across retries). */
+static int pulse_filter(io_ctx_t *ctx, size_t i)
+{
+    const lbr_io_chan_t *c = &ctx->chan[i];
+    if (c->u.pulse.filter_ns == 0 || ctx->filter[i] != NULL) {
+        return 0;
+    }
+#if SOC_GPIO_FLEX_GLITCH_FILTER_NUM > 0
+    const gpio_flex_glitch_filter_config_t fc = {
+        .clk_src         = GLITCH_FILTER_CLK_SRC_DEFAULT,
+        .gpio_num        = (gpio_num_t)c->u.pulse.gpio,
+        .window_width_ns = c->u.pulse.filter_ns,
+        .window_thres_ns = c->u.pulse.filter_ns,
+    };
+    esp_err_t err = gpio_new_flex_glitch_filter(&fc, &ctx->filter[i]);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "gpio %d: no glitch filter of %u ns: %s (8 per chip, 800 ns at most)",
+                 (int)c->u.pulse.gpio, (unsigned)c->u.pulse.filter_ns, esp_err_to_name(err));
+        ctx->filter[i] = NULL;
+        return -1;
+    }
+#elif SOC_GPIO_SUPPORT_PIN_GLITCH_FILTER
+    /* No adjustable filter on this chip: the fixed one (two IO-MUX clock
+     * cycles) is all there is. */
+    const gpio_pin_glitch_filter_config_t fc = {
+        .clk_src  = GLITCH_FILTER_CLK_SRC_DEFAULT,
+        .gpio_num = (gpio_num_t)c->u.pulse.gpio,
+    };
+    if (gpio_new_pin_glitch_filter(&fc, &ctx->filter[i]) != ESP_OK) {
+        ctx->filter[i] = NULL;
+        return -1;
+    }
+    ESP_LOGW(TAG, "gpio %d: only a two-clock glitch filter on this chip, not %u ns",
+             (int)c->u.pulse.gpio, (unsigned)c->u.pulse.filter_ns);
+#else
+    ESP_LOGW(TAG, "gpio %d: no glitch filter on this chip (filter_ns ignored)",
+             (int)c->u.pulse.gpio);
+    return 0;
+#endif
+    if (gpio_glitch_filter_enable(ctx->filter[i]) != ESP_OK) {
+        gpio_del_glitch_filter(ctx->filter[i]);
+        ctx->filter[i] = NULL;
+        return -1;
+    }
+    return 0;
+}
+
 static int init_chan(io_ctx_t *ctx, size_t i)
 {
     lbr_io_chan_t *c = &ctx->chan[i];
@@ -152,7 +209,8 @@ static int init_chan(io_ctx_t *ctx, size_t i)
         }
         case LBR_IO_PULSE: {
             if (input_pin(c->u.pulse.gpio, c->u.pulse.pull,
-                          c->u.pulse.falling ? GPIO_INTR_NEGEDGE : GPIO_INTR_POSEDGE) != 0) {
+                          c->u.pulse.falling ? GPIO_INTR_NEGEDGE : GPIO_INTR_POSEDGE) != 0 ||
+                pulse_filter(ctx, i) != 0) {
                 return -1;
             }
             xSemaphoreTake(s_adc_lock, portMAX_DELAY);
@@ -196,6 +254,13 @@ static int io_init(lbr_sensor_t *self)
     }
     if (ctx->ready) {
         return 0;
+    }
+    /* Every pin against the chip (flash, PSRAM, USB) before any is touched. */
+    uint64_t pins = lbr_io_pins(ctx->chan, self->n_signals);
+    for (int g = 0; g < 64; g++) {
+        if ((pins & (1ull << (unsigned)g)) != 0 && !lbr_pin_ok(self->name, g, 0)) {
+            return -1;
+        }
     }
     for (size_t i = 0; i < self->n_signals; i++) {
         if (init_chan(ctx, i) != 0) {
