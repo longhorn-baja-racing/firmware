@@ -30,6 +30,7 @@ Contents:
 | Stress Controller | `stress` | over CAN | every deploy |
 | Wheel hubs FL, FR, BL, BR | `corner_fl`, `corner_fr`, `corner_bl`, `corner_br` | over CAN | every deploy |
 | Cockpit display | `cockpit` | USB cable to the cockpit | only when its firmware changes |
+| Pit LoRa receiver (Heltec WiFi LoRa 32 V3, not on the car) | `pit` | USB cable to the Heltec | only when its firmware or the radio settings change |
 
 You plug the laptop into **one** board, the Central. The Central passes the new firmware to the
 seven CAN nodes over the bus. Two exceptions need a cable to the board itself:
@@ -74,7 +75,7 @@ repository. `python dev/tools/lbr_deploy.py list` prints the table above.
 
    | Laptop | Command | Port looks like |
    | --- | --- | --- |
-   | Linux | `ls /dev/ttyUSB* /dev/ttyACM*` | `/dev/ttyUSB0` |
+   | Linux | `ls /dev/ttyUSB* /dev/ttyACM*` | `/dev/ttyUSB0` (the car's boards: `/dev/ttyACM0`) |
    | macOS | `ls /dev/cu.*` | `/dev/cu.usbserial-0001` |
    | Windows | Device Manager, "Ports (COM & LPT)" | `COM3` |
 
@@ -273,6 +274,13 @@ it.
 
    It must end with `DONE: cockpit now runs ...`.
 4. Put it back, power the car, and check the cockpit shows live data again within a few seconds.
+
+**Pit LoRa receiver.** Plug the Heltec into the pit laptop and run
+`python dev/tools/lbr_deploy.py usb pit --port /dev/ttyUSB0`. Then watch it with
+`python dev/tools/lbr_decode.py serial /dev/ttyUSB0`: it prints every LoRa packet and, once a
+second, a line with rx, lost, crc_err, hdr_err, not_lbr, faults, usb_drop, and the last packet's
+RSSI/SNR. Its radio settings (frequency, SF, bandwidth, coding rate, sync word) must match the
+Central's: change both together.
 
 ## 8. Going back to an earlier release
 

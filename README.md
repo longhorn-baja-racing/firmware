@@ -285,6 +285,7 @@ car/                          # THIS CAR: the 2026 vehicle, built on lbrlib/
     powertrain/ driver_input/ stress/   # sensor controllers
     corner/                   #     one firmware for the four wheel hub nodes
     cockpit/                  #     driver display over WiFi (every node: ESP32-C5)
+    pit/                      #     pit LoRa receiver (Heltec WiFi LoRa 32 V3, ESP32-S3); not a catalog node
 dev/                          # DEVELOPMENT ONLY: never built into firmware
   CMakeLists.txt              #   host build: unit tests, fixtures, simulator
   sim/                        #   car simulator: real firmware logic on a simulated car + browser UI
