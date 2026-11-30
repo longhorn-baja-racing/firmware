@@ -2,6 +2,7 @@ menu "LBR CAN bus"
 
     config LBR_CAN_TX_GPIO
         int "TWAI TX GPIO (to transceiver TXD)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -11,6 +12,7 @@ menu "LBR CAN bus"
 
     config LBR_CAN_RX_GPIO
         int "TWAI RX GPIO (from transceiver RXD)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -25,6 +27,27 @@ menu "LBR CAN bus"
             on every hub) plans about 60 % of 500 kbit/s, over the 50 %
             ceiling, so the bus runs at 1 Mbit/s (DAQ-WIRING.md section 6;
             budget in docs/can-ids.md, about 30 % planned).
+
+    config LBR_CAN_SAMPLE_POINT_PERMILL
+        int "CAN sample point (1/1000 of a bit)"
+        range 750 850
+        default 800
+        help
+            Where in each bit the controllers sample the bus; every node
+            must use the same value. The firmware computes the bit timing
+            itself (lbr/can_timing.h), so the ESP32-C5 boards and the
+            ESP32-S3 bench board get identical timing: at 1 Mbit/s from
+            their 80 MHz clocks, 20 time quanta of 50 ns. The timing is
+            logged at start.
+
+            80 % (default): TSEG1 15, TSEG2 4, SJW 4. CiA's CANopen bit
+            timing table allows 75..90 % at 1 Mbit/s (87.5 % recommended
+            for long buses); this bus is a few meters of daisy chain, so the
+            propagation delay (two MCP2562FD loop delays plus the cable,
+            well under 400 ns) fits easily before 800 ns, and the later
+            settings cost resynchronization room: 87.5 % is reachable only
+            with 8 quanta and TSEG2 = 1, and the S3 core's TSEG1 <= 16 caps
+            20 quanta at 85 %. 75 % is the ESP-IDF default at this rate.
 
     config LBR_CAN_RX_QUEUE_LEN
         int "RX queue length (frames)"
@@ -41,6 +64,7 @@ menu "LBR CAN bus"
 
     config LBR_SYNC_PROBE_GPIO
         int "Time-sync probe GPIO (-1 = off)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
         help
@@ -72,24 +96,28 @@ menu "LBR microSD logging"
     config LBR_SD_SPI_MOSI_GPIO
         int "SD SPI MOSI GPIO"
         depends on LBR_SD_BUS_SPI
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
 
     config LBR_SD_SPI_MISO_GPIO
         int "SD SPI MISO GPIO"
         depends on LBR_SD_BUS_SPI
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
 
     config LBR_SD_SPI_SCLK_GPIO
         int "SD SPI SCLK GPIO"
         depends on LBR_SD_BUS_SPI
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
 
     config LBR_SD_SPI_CS_GPIO
         int "SD SPI CS GPIO"
         depends on LBR_SD_BUS_SPI
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
 
@@ -100,6 +128,7 @@ menu "LBR microSD logging"
 
     config LBR_SD_CD_GPIO
         int "Card-detect GPIO (-1 = none)"
+        range -1 28 if IDF_TARGET_ESP32C5
         range -1 48
         default -1
 
