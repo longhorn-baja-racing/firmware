@@ -331,6 +331,8 @@ void lbr_gw_core_start(lbr_gw_core_t *c, lbr_logger_t *log, const lbr_gw_links_t
     c->can_up          = can_up;
     c->listen_since_us = c->hal.now_us(c->hal.ctx);
     c->keep_due_us     = c->listen_since_us + LBR_GW_KEEP_PERIOD_MS * 1000ull;
+    c->session_due_us  = c->listen_since_us + LBR_GW_STREAM_SESSION_MS * 1000ull;
+    lbr_gw_core_stream_session(c); /* first on the stream */
     gw_lock(c, LBR_GW_LOCK_STATE);
     gw_log_tick(c, LBR_TICK_START, c->listen_since_us);
     keep_restore_locked(c, c->listen_since_us);
@@ -407,6 +409,24 @@ void lbr_gw_core_sync_done(lbr_gw_core_t *c, bool sent, uint64_t tx_local_us)
         atomic_fetch_add(&c->sync_tx_fail, 1); /* no ACK / bus-off: nodes keep slewing */
     }
     c->sync_seq++;
+}
+
+void lbr_gw_core_stream_session(lbr_gw_core_t *c)
+{
+    lbr_log_session_t s = {
+        .fw_version    = LBR_FW_VERSION,
+        .node_id       = NODE_ID,
+        .reset_reason  = (uint8_t)c->boot.reset_reason,
+        .boot_count    = c->boot.boot_count,
+        .start_time_us = c->listen_since_us,
+        .config_text   = NULL,
+    };
+    uint8_t rec[LBR_LOG_SESSION_FIXED];
+    if (lbr_log_encode_session(&s, rec, sizeof rec) != sizeof rec) {
+        return;
+    }
+    lbr_put_u32(rec + 12, c->config_crc); /* the full config's, as in the log */
+    stream_add(c, LBR_REC_SESSION, rec, sizeof rec);
 }
 
 void lbr_gw_core_stream_flush(lbr_gw_core_t *c)

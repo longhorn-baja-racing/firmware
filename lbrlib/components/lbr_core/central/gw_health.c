@@ -187,6 +187,10 @@ void lbr_gw_core_heartbeat(lbr_gw_core_t *c, lbr_health_record_t *out)
                lbr_node_name(missing[i]), missing[i]);
         lbr_gw_core_event(c, LBR_EVT_NODE_MISSING, missing[i], true);
     }
+    if (now >= c->session_due_us) {
+        c->session_due_us = now + LBR_GW_STREAM_SESSION_MS * 1000ull;
+        lbr_gw_core_stream_session(c);
+    }
     if (now >= c->keep_due_us) {
         c->keep_due_us = now + LBR_GW_KEEP_PERIOD_MS * 1000ull;
         lbr_gw_core_keep_flush(c);

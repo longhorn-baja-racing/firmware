@@ -24,7 +24,8 @@
 /*
  * WiFi pit link: soft access point (WPA2) with
  *   - TCP port CONFIG_LBR_WIFI_STREAM_PORT: live packet stream (COBS frames,
- *     same as USB), one client at a time;
+ *     same as USB), one client at a time; a SESSION record (without config
+ *     text) when a client connects and every 5 s;
  *   - HTTP on port 80:
  *       GET  /status        status text
  *       GET  /logs          session files ("name size" lines)
@@ -131,6 +132,9 @@ static void stream_task(void *arg)
         xStreamBufferReset(s_stream);
         atomic_store(&s_client, true);
         ESP_LOGI(TAG, "stream client connected");
+        if (s_hooks.stream_connected != NULL) {
+            s_hooks.stream_connected(); /* a SESSION record first, for the new reader */
+        }
         for (;;) {
             size_t n = xStreamBufferReceive(s_stream, buf, sizeof buf, pdMS_TO_TICKS(200));
             if (n > 0 && send(client, buf, n, 0) != (ssize_t)n) {

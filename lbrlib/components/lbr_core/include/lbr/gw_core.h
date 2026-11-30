@@ -104,8 +104,9 @@ typedef struct {
     lbr_transport_t *cockpit; /* datagrams to the cockpit display */
 } lbr_gw_links_t;
 
-#define LBR_GW_HEALTH_PERIOD_MS 1000u
-#define LBR_GW_KEEP_PERIOD_MS   5000u /* car logic state to flash at most this often */
+#define LBR_GW_HEALTH_PERIOD_MS  1000u
+#define LBR_GW_KEEP_PERIOD_MS    5000u /* car logic state to flash at most this often */
+#define LBR_GW_STREAM_SESSION_MS 5000u /* SESSION record on the USB/WiFi stream */
 
 /* CONFIG_INVALID event argument when the car logic task list is rejected
  * (lbr_logic_check); 0 means the Central's stored configuration. */
@@ -154,6 +155,7 @@ typedef struct {
     /* Heartbeat caller only. */
     uint32_t prev_rx, prev_logged, last_bus_off, prev_loss, prev_bus_bits;
     uint64_t keep_due_us;     /* next write of changed car logic state */
+    uint64_t session_due_us;  /* next SESSION record on the live stream */
     uint64_t listen_since_us; /* shared time the bus started being watched (start) */
 
     atomic_uint   frames_rx;
@@ -194,6 +196,15 @@ uint64_t lbr_gw_core_slot_next_due(lbr_gw_core_t *c, size_t i);
 
 /* Every stream_batch_ms: push the pending USB/WiFi batch. */
 void lbr_gw_core_stream_flush(lbr_gw_core_t *c);
+
+/* Put a SESSION record on the USB/WiFi stream now (the WiFi link calls it
+ * when a client connects; the core also sends one at start and every
+ * LBR_GW_STREAM_SESSION_MS): the log's SESSION record without its config
+ * text (a stream record holds at most 255 bytes), so a live reader can
+ * check the protocol version and catalog hash. config_crc is still the
+ * CRC of the full config text, as in the log; start_time_us is when the
+ * Central started listening to the bus. */
+void lbr_gw_core_stream_session(lbr_gw_core_t *c);
 
 /* Every lora_period_ms: build and send one LoRa packet if the radio is ready. */
 void lbr_gw_core_lora_tick(lbr_gw_core_t *c);

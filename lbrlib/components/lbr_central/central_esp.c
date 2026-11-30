@@ -370,6 +370,11 @@ static size_t hook_update(const char *line, char *reply, size_t cap)
     return lbr_upd_relay_line(&hal, line, reply, cap);
 }
 
+static void hook_stream_connected(void)
+{
+    lbr_gw_core_stream_session(&s_core);
+}
+
 static size_t hook_logic(const char *line, char *reply, size_t cap)
 {
     return lbr_gw_core_logic_command(&s_core, line, reply, cap);
@@ -582,12 +587,13 @@ static void build_config_text(void)
 static void start_links(lbr_gw_links_t *links)
 {
     static const lbr_link_hooks_t hooks = {
-        .status        = hook_status,
-        .config_get    = gw_store_get,
-        .config_put    = gw_store_put,
-        .before_reboot = hook_before_reboot,
-        .update        = hook_update,
-        .logic         = hook_logic,
+        .status           = hook_status,
+        .config_get       = gw_store_get,
+        .config_put       = gw_store_put,
+        .before_reboot    = hook_before_reboot,
+        .update           = hook_update,
+        .logic            = hook_logic,
+        .stream_connected = hook_stream_connected,
     };
     if (s_gw.usb_enable && (links->usb = lbr_link_usb_start(&hooks)) == NULL) {
         ESP_LOGE(TAG, "USB link unavailable");

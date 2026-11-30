@@ -31,6 +31,8 @@ typedef struct {
     /* One car logic command (the text after "LOGIC ", e.g. "RESET fuel"):
      * lbr_gw_core_logic_command. Writes a one-line reply; returns length. */
     size_t (*logic)(const char *line, char *reply, size_t cap);
+    /* A live stream client connected (WiFi): send it a SESSION record now. */
+    void (*stream_connected)(void);
 } lbr_link_hooks_t;
 
 /* USB serial on UART0. Host commands (one per line):

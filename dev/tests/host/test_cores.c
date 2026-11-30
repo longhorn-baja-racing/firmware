@@ -4,6 +4,7 @@
  */
 #include <stdlib.h>
 
+#include "lbr/bytes.h"
 #include "lbr/cockpit_link.h"
 #include "lbr/gw_core.h"
 #include "lbr/wlink.h"
@@ -589,6 +590,22 @@ static int logged_frames(gw_rig_t *r, bool own)
     return n;
 }
 
+typedef struct {
+    int     count;
+    size_t  len;
+    uint8_t rec[64];
+} stream_session_t;
+
+static void find_session(uint8_t type, const uint8_t *payload, size_t len, void *ctx)
+{
+    stream_session_t *ss = ctx;
+    if (type == LBR_REC_SESSION && len <= sizeof ss->rec) {
+        ss->count++;
+        ss->len = len;
+        memcpy(ss->rec, payload, len);
+    }
+}
+
 static void test_gw_logs_everything_first(void)
 {
     static gw_rig_t r;
@@ -613,9 +630,17 @@ static void test_gw_logs_everything_first(void)
     lbr_gw_core_stream_flush(&r.core);
     CHECK_EQ_I(r.usb_l.sends, 1);
     lbr_pkt_header_t hdr;
-    CHECK(lbr_pkt_parse(r.usb_l.last, r.usb_l.last_len, &hdr, NULL, NULL));
+    stream_session_t ss = {0};
+    CHECK(lbr_pkt_parse(r.usb_l.last, r.usb_l.last_len, &hdr, find_session, &ss));
     CHECK(hdr.count >= 3);
     CHECK_EQ_I(r.fake.locks_held, 0);
+    /* The stream starts with a SESSION record (the log's, without config
+     * text) so a live reader can check the protocol and catalog. */
+    CHECK_EQ_I(ss.count, 1);
+    CHECK_EQ_U(ss.len, LBR_LOG_SESSION_FIXED);
+    CHECK_EQ_U(lbr_get_u16(ss.rec + 2), LBR_PROTOCOL_VERSION);
+    CHECK_EQ_U(lbr_get_u32(ss.rec + 8), lbr_catalog_hash());
+    CHECK_EQ_U(lbr_get_u32(ss.rec + 12), r.core.config_crc);
 
     /* The decoded value reaches the cockpit's view. */
     lbr_sample_t got;
