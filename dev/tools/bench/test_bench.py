@@ -154,22 +154,25 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.levels(usb, "esp32c5"), {("LBR_GPS_RX_GPIO", "warn"),
                                                        ("LBR_GPS_TX_GPIO", "error")})
         uart = raw(LBR_GPS_RX_GPIO=12, LBR_GPS_TX_GPIO=13)  # console on UART0 (the default)
+        # The C5's USB pins stay errors: every C5 board is flashed through them.
         self.assertEqual(self.levels(uart, "esp32c5"), {("LBR_GPS_RX_GPIO", "error"),
-                                                        ("LBR_GPS_TX_GPIO", "warn")})
+                                                        ("LBR_GPS_TX_GPIO", "error")})
+        self.assertEqual(self.levels(raw(LBR_GPS_TX_GPIO=20), "esp32s3"),
+                         {("LBR_GPS_TX_GPIO", "warn")})  # the S3 is flashed over UART0
 
     def test_esp32_input_only(self):
         got = self.levels(raw(LBR_CAN_TX_GPIO=34, LBR_CAN_RX_GPIO=35), "esp32")
         self.assertEqual(got, {("LBR_CAN_TX_GPIO", "error")})  # RX may be input-only
 
     def test_duplicates_and_shared_spi(self):
-        shared = raw(LBR_SD_BUS_SPI=True, LBR_SD_SPI_SCLK_GPIO=6, LBR_SD_SPI_MOSI_GPIO=7,
+        shared = raw(LBR_SD_BUS_SPI=True, LBR_SD_SPI_SCLK_GPIO=6, LBR_SD_SPI_MOSI_GPIO=5,
                      LBR_SD_SPI_MISO_GPIO=8, LBR_SD_SPI_CS_GPIO=9, LBR_LORA_SCLK_GPIO=6,
-                     LBR_LORA_MOSI_GPIO=7, LBR_LORA_MISO_GPIO=8, LBR_LORA_CS_GPIO=10)
+                     LBR_LORA_MOSI_GPIO=5, LBR_LORA_MISO_GPIO=8, LBR_LORA_CS_GPIO=10)
         self.assertEqual(self.levels(shared, "esp32c5"), set())
         bad = dict(shared, LBR_LORA_CS_GPIO="9")  # one CS for two devices
         self.assertEqual(self.levels(bad, "esp32c5"), {("LBR_SD_SPI_CS_GPIO", "error"),
                                                       ("LBR_LORA_CS_GPIO", "error")})
-        own_bus = dict(shared, LBR_LORA_SCLK_GPIO="2")  # the C5 has no second free SPI host
+        own_bus = dict(shared, LBR_LORA_SCLK_GPIO="4")  # the C5 has no second free SPI host
         self.assertIn(("LBR_LORA_SCLK_GPIO", "error"), self.levels(own_bus, "esp32c5"))
         self.assertEqual(self.levels(own_bus, "esp32s3"), set())  # the S3 has one
 
@@ -178,6 +181,20 @@ class CheckTest(unittest.TestCase):
                           "esp32c5")
         self.assertEqual(got, {("LBR_GPS_RX_GPIO", "error"), ("LBR_GPS_TX_GPIO", "error"),
                                ("LBR_CAN_TX_QUEUE_LEN", "error")})
+
+    def test_c5_module_pins(self):
+        # ESP32-C5-WROOM-1 N8R8/N16R8: 15 = PSRAM CS, 16..22 = flash, 13/14 = USB.
+        for gpio in range(13, 23):
+            got = self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5")
+            self.assertEqual(got, {("LBR_GPS_RX_GPIO", "error")}, "GPIO %d" % gpio)
+        for gpio in (2, 3, 7, 25, 26, 27, 28):  # strapping pins: allowed, with a warning
+            got = self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5")
+            self.assertEqual(got, {("LBR_GPS_RX_GPIO", "warn")}, "GPIO %d" % gpio)
+        boot = settings.check(ENTRIES, raw(LBR_GPS_RX_GPIO=28), "esp32c5")
+        self.assertIn("download mode", boot[0]["text"])
+        for gpio in (0, 1, 4, 5, 6, 8, 9, 10, 23, 24):  # free on the module
+            self.assertEqual(self.levels(raw(LBR_GPS_RX_GPIO=gpio), "esp32c5"), set(),
+                             "GPIO %d" % gpio)
 
     def test_wifi_and_misc(self):
         got = self.levels(raw(LBR_WIFI_PASSWORD="short", LBR_WIFI_CHANNEL=36, LBR_SENSOR_SIM=True,

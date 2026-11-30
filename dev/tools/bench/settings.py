@@ -278,6 +278,10 @@ CHIPS = {
         "strapping": {0, 3, 45, 46},
         "spi_hosts": 3,
     },
+    # ESP32-C5-WROOM-1 (datasheet v1.5): GPIO 16-22 go to the in-package flash
+    # and GPIO 15 is the PSRAM chip select on the R8 modules (N8R8, N16R8).
+    # Strapping: the ESP-IDF docs list 2, 7, 25, 27, 28; the datasheet also
+    # samples 3 and 26 at reset. GPIO 28 is BOOT: low at reset = download mode.
     "esp32c5": {
         "gpios": set(range(29)),
         "input_only": set(),
@@ -285,7 +289,9 @@ CHIPS = {
         "psram": {15},
         "uart0": {11, 12},
         "usb": {13, 14},
-        "strapping": set(),
+        "usb_flashing": True,  # every C5 board is flashed through USB-Serial-JTAG
+        "strapping": {2, 3, 7, 25, 26, 27, 28},
+        "boot_pin": 28,
         "spi_hosts": 2,
     },
 }
@@ -355,8 +361,15 @@ def check(entries, values, chip):
         elif v in info["usb"] and console_usb:
             add("error", name, "GPIO %d is the native USB port: the console and the Central's USB "
                 "link" % v)
+        elif v in info["usb"] and info.get("usb_flashing"):
+            add("error", name, "GPIO %d is the native USB port: the board is flashed and watched "
+                "through it" % v)
         elif v in info["usb"]:
             add("warn", name, "GPIO %d is the chip's native USB port" % v)
+        elif v == info.get("boot_pin"):
+            add("warn", name, "GPIO %d is the BOOT strapping pin: low at reset = download mode, so "
+                "the board does not start; it needs its pull-up, use it only as an input that is "
+                "high at reset" % v)
         elif v in info["strapping"]:
             add("warn", name, "GPIO %d is a strapping pin: it must not be pulled at boot" % v)
         if v in info["input_only"] and _OUTPUT.search(name):
