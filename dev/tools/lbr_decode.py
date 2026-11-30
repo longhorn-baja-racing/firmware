@@ -1256,7 +1256,7 @@ def cmd_serial(cat, port, baud, cmd, out_path, force):
     except KeyboardInterrupt:
         pass
     except (serial.SerialException, OSError) as e:
-        raise Refused("serial port %s: %s (unplugged, or the board reset?)" % (port, e)) from None
+        raise Refused("the port went away: %s (unplugged, or the board reset?)" % e) from None
     finally:
         print("-- link: %d packet(s) lost, %d duplicate(s), %d restart(s)" % (lost, duplicates, restarts))
         try:
