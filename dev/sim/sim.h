@@ -171,8 +171,9 @@ typedef struct {
     bool                sd_inserted;
     uint32_t            sd_fail_writes;
     FILE               *log_file;
-    char                log_name[64]; /* last session file created */
-    uint32_t            session_no;
+    char                log_name[64];    /* last session file created */
+    uint32_t            session_no;      /* last session number used */
+    bool                session_scanned; /* out dir checked for earlier runs' files */
     uint64_t            log_bytes;
     lbr_health_record_t last_health;
 
@@ -249,9 +250,9 @@ typedef struct {
 } sim_value_t;
 
 typedef struct {
-    float value;
-    bool  set;  /* manual override of the model value */
-    bool  open; /* electrical open circuit on this channel */
+    double value;
+    bool   set;  /* manual override of the model value */
+    bool   open; /* electrical open circuit on this channel */
 } sim_override_t;
 
 struct sim {
@@ -330,6 +331,9 @@ void world_init(sim_world_t *w);
 void world_step(sim_t *s, double dt);
 void world_bind_sensors(sim_t *s, int node);
 bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v);
+/* How `sig` is wired: an lbr_io kind (LBR_IO_PULSE, ...) for an on-chip input,
+ * -1 for a digital part, a receiver, or a computed value. */
+int world_input_kind(const sim_t *s, lbr_signal_id_t sig);
 
 /* Scheduler (sim_core.c) */
 typedef enum {

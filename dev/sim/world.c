@@ -13,6 +13,7 @@
  *   - slots whose driver is firmware (the cockpit link on the Central)
  *     are bound by the simulator exactly as the node app binds them.
  */
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -372,6 +373,10 @@ static int part_init(lbr_sensor_t *self)
     return 0;
 }
 
+/* The fastest edge rate a pulse input's GPIO interrupt could count; the
+ * model never comes near it, an absurd `set` value is held here. */
+#define PULSE_MAX_HZ 1e6
+
 static void read_io(sim_slot_t *sl, lbr_sensor_t *self, size_t i, lbr_reading_t *r, uint64_t local)
 {
     sim_t               *s   = sl->sim;
@@ -391,7 +396,12 @@ static void read_io(sim_slot_t *sl, lbr_sensor_t *self, size_t i, lbr_reading_t 
             break;
         }
         case LBR_IO_DIN: {
-            uint32_t raw = chan_open(s, sig) || !have ? 0u : (uint32_t)v;
+            /* A level: `set` takes only finite values >= 0 here; the model
+             * gives 0 or 1. Anything else reads as low rather than an
+             * undefined conversion. */
+            uint32_t raw = chan_open(s, sig) || !have || !(v >= 0.0)
+                               ? 0u
+                               : (uint32_t)fmin(v, (double)UINT32_MAX);
             uint32_t out = lbr_io_din_update(&sl->din[i], raw, local, c->u.din.debounce_ms);
             *r           = (lbr_reading_t){.valid = true};
             if (lbr_signal_info(sig)->type == LBR_VAL_BOOL) {
@@ -406,7 +416,8 @@ static void read_io(sim_slot_t *sl, lbr_sensor_t *self, size_t i, lbr_reading_t 
         case LBR_IO_PULSE: {
             /* The pickup: edges at v / scale Hz (none when open), counted as
              * the GPIO ISR would, then the firmware's own conversion. */
-            double hz = chan_open(s, sig) || !have || v <= 0.0 ? 0.0 : v / c->u.pulse.scale;
+            double hz = chan_open(s, sig) || !have || !(v > 0.0) ? 0.0 : v / c->u.pulse.scale;
+            hz        = fmin(hz, PULSE_MAX_HZ);
             if (sl->pulse_read_us[i] != 0 && hz > 0.0) {
                 sl->pulse_phase[i] += hz * (double)(local - sl->pulse_read_us[i]) / 1e6;
                 double whole = floor(sl->pulse_phase[i]);
@@ -443,18 +454,30 @@ static void read_direct(sim_slot_t *sl, lbr_signal_id_t sig, lbr_reading_t *r)
         *r = (lbr_reading_t){.valid = false, .reason = LBR_UNAVAIL_SENSOR_FAULT};
         return;
     }
+    /* A float part passes NaN and infinity on (beyond float range: infinity),
+     * so the firmware's own checks see them. An integer part cannot report a
+     * value outside its type: that reads as OUT_OF_RANGE, never as a wrapped
+     * or undefined conversion. */
+    const lbr_reading_t bad = {.valid = false, .reason = LBR_UNAVAIL_OUT_OF_RANGE};
     switch (lbr_signal_info(sig)->type) {
         case LBR_VAL_F32:
+            if (isfinite(v) && fabs(v) > (double)FLT_MAX) {
+                v = v > 0.0 ? (double)INFINITY : -(double)INFINITY;
+            }
             *r = (lbr_reading_t){.valid = true, .v.f32 = (float)v};
             break;
         case LBR_VAL_I32:
-            *r = (lbr_reading_t){.valid = true, .v.i32 = (int32_t)v};
+            *r = v >= (double)INT32_MIN && v <= (double)INT32_MAX
+                     ? (lbr_reading_t){.valid = true, .v.i32 = (int32_t)v}
+                     : bad;
             break;
         case LBR_VAL_BOOL:
-            *r = (lbr_reading_t){.valid = true, .v.b = v != 0.0};
+            *r = isnan(v) ? bad : (lbr_reading_t){.valid = true, .v.b = v != 0.0};
             break;
         default:
-            *r = (lbr_reading_t){.valid = true, .v.u32 = (uint32_t)v};
+            *r = v >= 0.0 && v <= (double)UINT32_MAX
+                     ? (lbr_reading_t){.valid = true, .v.u32 = (uint32_t)v}
+                     : bad;
             break;
     }
 }
@@ -537,6 +560,30 @@ static const wiring_t *wiring_for(const char *node, const char *slot)
         }
     }
     return NULL; /* digital part */
+}
+
+int world_input_kind(const sim_t *s, lbr_signal_id_t sig)
+{
+    for (int i = 0; i < s->n_nodes; i++) {
+        const sim_node_t *n = &s->nodes[i];
+        for (size_t k = 0; n->plan != NULL && k < n->plan->n_slots; k++) {
+            const lbr_slot_t *slot = &n->plan->slots[k];
+            const wiring_t   *wr   = wiring_for(n->name, slot->name);
+            if (wr == NULL || wr->kind != SIM_SLOT_IO) {
+                continue;
+            }
+            for (size_t c = 0; c < slot->n_signals; c++) {
+                lbr_io_chan_t chans[LBR_SENSOR_MAX_SIGNALS];
+                char          err[96];
+                if (slot->signals[c] == sig &&
+                    lbr_io_parse(wr->spec, slot->signals, slot->n_signals, chans, n->chip, err,
+                                 sizeof err) == 0) {
+                    return (int)chans[c].kind;
+                }
+            }
+        }
+    }
+    return -1;
 }
 
 /* Build the node's configuration from its plan and put a simulated part on

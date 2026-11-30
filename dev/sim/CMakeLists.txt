@@ -7,9 +7,16 @@ lbr_apply_warnings(lbr_sim)
 file(GLOB LBR_SIM_SCENARIOS CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/scenarios/*.sim")
 foreach(scenario IN LISTS LBR_SIM_SCENARIOS)
     get_filename_component(name "${scenario}" NAME_WE)
+    # The simulator never overwrites a session log (a second run into the same
+    # dir continues the numbering), so each scenario starts from an empty dir and
+    # its first Central log is 00000001.lbrlog.
+    add_test(NAME sim_${name}_clean
+             COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/runs/${name}")
     add_test(NAME sim_${name}
              COMMAND lbr_sim --out "${CMAKE_CURRENT_BINARY_DIR}/runs/${name}" "${scenario}")
-    set_tests_properties(sim_${name} PROPERTIES FIXTURES_SETUP simlog_${name})
+    set_tests_properties(sim_${name}_clean PROPERTIES FIXTURES_SETUP simclean_${name})
+    set_tests_properties(sim_${name} PROPERTIES FIXTURES_SETUP simlog_${name}
+                                                FIXTURES_REQUIRED simclean_${name})
 endforeach()
 
 # Replay (lbr_replay): the car logic re-run on each scenario's Central log reproduces
@@ -52,3 +59,23 @@ add_test(NAME replay_of_replay
                  replay_of_replay "${CMAKE_CURRENT_BINARY_DIR}/runs/car_logic/00000001.lbrlog"
                  "${CMAKE_CURRENT_BINARY_DIR}/runs/car_logic/replayed.lbrlog")
 set_tests_properties(replay_of_replay PROPERTIES FIXTURES_REQUIRED simlog_car_logic)
+# ... and it never writes its output over its input (same path, a link to it).
+add_test(NAME replay_own_input
+         COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/tests/replay_own_input.sh" $<TARGET_FILE:lbr_replay>
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/car_logic/00000001.lbrlog"
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/replay_own_input")
+set_tests_properties(replay_own_input PROPERTIES FIXTURES_REQUIRED simlog_car_logic)
+
+# `set` refuses values an input cannot read (a negative, NaN, or infinite rate on
+# a pulse pickup; a non-number) and lets a digital part return garbage (NaN,
+# infinity, beyond float range), which the firmware must mark unavailable.
+add_test(NAME sim_set_values
+         COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/tests/run_commands.sh" $<TARGET_FILE:lbr_sim>
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/set_values"
+                 "${CMAKE_CURRENT_LIST_DIR}/tests/set_values.txt" 6 9)
+
+# A second run into an out dir that holds a session log continues the numbering
+# instead of overwriting it.
+add_test(NAME sim_session_numbering
+         COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/tests/session_numbering.sh" $<TARGET_FILE:lbr_sim>
+                 "${CMAKE_CURRENT_BINARY_DIR}/runs/session_numbering")

@@ -246,20 +246,67 @@ static void k_unmount(void *ctx)
     lf_close(ctx);
 }
 
+static void session_name(const sim_node_t *n, uint32_t no, char *out, size_t cap)
+{
+    if (n->is_gateway) {
+        snprintf(out, cap, "%08u.lbrlog", (unsigned)no);
+    } else {
+        snprintf(out, cap, "%s-%04u.lbrlog", n->name, (unsigned)no);
+    }
+}
+
+static bool file_exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+/* The next session file of node n, numbered upward like the card's and never
+ * over an existing file: a run into an out dir that holds earlier runs' logs
+ * continues after the highest number there (found by probing upward until
+ * SESSION_SCAN_GAP numbers in a row are free), and any file still in the way
+ * is skipped. */
+#define SESSION_SCAN_GAP 64u
+#define SESSION_NO_MAX   99999999u
+
+static bool next_session_file(sim_t *s, sim_node_t *n, char *path, size_t cap)
+{
+    char name[sizeof n->log_name];
+    if (!n->session_scanned) {
+        n->session_scanned = true;
+        for (uint32_t no = n->session_no + 1u, free_run = 0;
+             free_run < SESSION_SCAN_GAP && no < SESSION_NO_MAX; no++) {
+            session_name(n, no, name, sizeof name);
+            path_in_out(s, name, path, cap);
+            if (file_exists(path)) {
+                n->session_no = no;
+                free_run      = 0;
+            } else {
+                free_run++;
+            }
+        }
+    }
+    while (n->session_no < SESSION_NO_MAX) {
+        n->session_no++;
+        session_name(n, n->session_no, n->log_name, sizeof n->log_name);
+        path_in_out(s, n->log_name, path, cap);
+        if (!file_exists(path)) {
+            return true;
+        }
+    }
+    sim_note(s, "%s: no free session file number left in %s", n->name, s->out_dir);
+    return false;
+}
+
 static bool k_open_file(void *ctx, lbr_log_storage_t *st, char name[LBR_LOG_KEEPER_NAME_MAX])
 {
     hal_ctx_t  *c = ctx;
     sim_t      *s = c->s;
     sim_node_t *n = &s->nodes[c->n];
     char        path[512];
-    n->session_no++;
-    if (n->is_gateway) {
-        snprintf(n->log_name, sizeof n->log_name, "%08u.lbrlog", (unsigned)n->session_no);
-    } else {
-        snprintf(n->log_name, sizeof n->log_name, "%s-%04u.lbrlog", n->name,
-                 (unsigned)n->session_no);
+    if (!next_session_file(s, n, path, sizeof path)) {
+        return false;
     }
-    path_in_out(s, n->log_name, path, sizeof path);
     n->log_file = fopen(path, "wb");
     if (n->log_file == NULL) {
         sim_note(s, "cannot create %s: %s", path, strerror(errno));
