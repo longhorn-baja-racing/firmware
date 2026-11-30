@@ -30,6 +30,8 @@ CONFIG_LBR_LORA_SX126X_DCDC=y
 # CONFIG_LBR_USB_BAUD (921600, what lbr_decode.py serial expects), as the
 # Central does. The S3's own USB pins (GPIO 19/20) only go to the header, so
 # no second console there.
+CONFIG_LBR_USB_LINK_UART0=y
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # ESP32-S3FN8: 8 MB flash, no PSRAM. Updated over USB only: one app slot.
