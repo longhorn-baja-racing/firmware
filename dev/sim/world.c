@@ -191,10 +191,13 @@ bool world_signal_value(sim_t *s, lbr_signal_id_t sig, double *v)
         *v = w->temp_brake[sig - LBR_SIG_TEMP_BRAKE_FL];
         return true;
     }
-    if (sig >= LBR_SIG_WHEEL_SPEED_FL && sig <= LBR_SIG_SHOCK_POS_BR) {
-        unsigned k = sig - LBR_SIG_WHEEL_SPEED_FL; /* speed, shock per corner */
-        *v         = (k % 2u) == 0 ? w->wheel_rpm[k / 2u] : w->travel[k / 2u] / 1000.0;
-        return true;
+    /* Wheel speed ids step by 2: the odd ids between are the retired SHOCK_POS_*. */
+    if (sig >= LBR_SIG_WHEEL_SPEED_FL && sig <= LBR_SIG_WHEEL_SPEED_BR) {
+        unsigned k = sig - LBR_SIG_WHEEL_SPEED_FL;
+        if (k % 2u == 0) {
+            *v = w->wheel_rpm[k / 2u];
+            return true;
+        }
     }
     switch (sig) {
         case LBR_SIG_IMU_CH_ACCEL_X:
@@ -515,15 +518,11 @@ static const wiring_t k_wiring[] = {
      "pulse gpio=4 scale=60 stall_ms=500;pulse gpio=5 scale=30 stall_ms=1000"},
     /* Fuel flow: 20 pulses per mL, so mL/min = 3 x Hz. */
     {"powertrain", "fuel", SIM_SLOT_IO, "pulse gpio=6 scale=3 stall_ms=2000"},
-    /* Wheel speed: 4 magnets per turn; shock pot: 0..250 mm over 200..2400 mV. */
-    {"corner_fl", "wheel", SIM_SLOT_IO,
-     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
-    {"corner_fr", "wheel", SIM_SLOT_IO,
-     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
-    {"corner_bl", "wheel", SIM_SLOT_IO,
-     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
-    {"corner_br", "wheel", SIM_SLOT_IO,
-     "pulse gpio=4 scale=15 stall_ms=1000;adc gpio=1 mv0=200 v0=0 mv1=2400 v1=0.25 lo=100 hi=2500"},
+    /* Wheel speed: 4 magnets per turn. */
+    {"corner_fl", "wheel", SIM_SLOT_IO, "pulse gpio=4 scale=15 stall_ms=1000"},
+    {"corner_fr", "wheel", SIM_SLOT_IO, "pulse gpio=4 scale=15 stall_ms=1000"},
+    {"corner_bl", "wheel", SIM_SLOT_IO, "pulse gpio=4 scale=15 stall_ms=1000"},
+    {"corner_br", "wheel", SIM_SLOT_IO, "pulse gpio=4 scale=15 stall_ms=1000"},
     {"central", "gps", SIM_SLOT_NMEA, NULL},
     {"central", "cockpit_status", SIM_SLOT_FIRMWARE, NULL},
     {"cockpit", "battery", SIM_SLOT_IO,

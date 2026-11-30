@@ -24,7 +24,7 @@ static void test_sender_map(void)
     CHECK_EQ_U(lbr_can_sender(0x304), LBR_NODE_CORNER_BL); /* BL accel: its wheel hub node */
     CHECK_EQ_U(lbr_can_sender(0x309), LBR_NODE_CENTRAL);   /* chassis IMU: on the Central */
     CHECK_EQ_U(lbr_can_sender(0x30E), LBR_NODE_CENTRAL);
-    CHECK_EQ_U(lbr_can_sender(0x312), LBR_NODE_CORNER_BL); /* BL wheel speed + shock */
+    CHECK_EQ_U(lbr_can_sender(0x312), LBR_NODE_CORNER_BL); /* BL wheel speed */
     CHECK_EQ_U(lbr_can_sender(0x02A), LBR_NODE_CORNER_BR);
     CHECK_EQ_U(lbr_can_sender(0x401), LBR_NODE_STRESS);
     CHECK_EQ_U(lbr_can_sender(0x502), LBR_NODE_POWERTRAIN); /* CVT temperature */

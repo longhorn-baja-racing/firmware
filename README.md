@@ -7,7 +7,7 @@ Embedded telemetry and data-logging firmware for Longhorn Baja Racing vehicles.
 The architecture ([`DAQ-WIRING.md`](DAQ-WIRING.md), 2027 layout) is a **distributed CAN network
 of ESP32-C5 nodes**. Eight controllers each own a different set of sensors and publish their
 measurements onto a shared **CAN bus**, including a wheel hub node at each corner that carries
-that corner's suspension IMU, wheel speed, shock position, and brake temperature. The **Central Controller** records the authoritative log, keeps
+that corner's suspension IMU, wheel speed, and brake temperature. The **Central Controller** records the authoritative log, keeps
 the shared clock, carries the GPS and the chassis IMU, and drives the live telemetry links, including the
 **cockpit** display over WiFi. The firmware is the vehicle-side half of the telemetry system; the
 companion desktop application, the **dashboard** used in the pits to view live data and logs,
@@ -70,7 +70,7 @@ The firmware must:
 ## System architecture
 
 ```text
-   suspension IMU, wheel speed, shock,
+   suspension IMU, wheel speed,
                    brake temp (x4) --> [Corner x4] --| CAN (1 Mbit/s, 11-bit ids, one daisy chain:
    engine, CVT speed, CVT temp, fuel flow --> [Powertrain]   FL - driver input - FR - central -
          brake pedal, gas pedal, steering --> [Driver Input] stress - powertrain - BL - BR)
@@ -89,11 +89,11 @@ The firmware must:
 | Node | Id | Board | Signals (catalog names, rates) | Notes |
 | --- | --- | --- | --- | --- |
 | `powertrain` | 0x02 | C5 N8R8 | `ENGINE_RPM`, `CVT_RPM` 100 Hz; `FUEL_FLOW`, `TEMP_CVT` 10 Hz | |
-| `driver_input` | 0x03 | C5 N8R8 | `BRAKE_PEDAL`, `GAS_PEDAL`, `STEERING_ANGLE` 100 Hz | the BOM's "cockpit PCB", on CAN |
+| `driver_input` | 0x03 | C5 N8R8 | `BRAKE_PEDAL`, `GAS_PEDAL`, `STEERING_ANGLE` 100 Hz | the BOM's "Driver Inputs PCB", on CAN |
 | `stress` | 0x05 | C5 N8R8 | `STRESS_1..8` 100 Hz | ADS131M08 |
 | `central` | 0x06 | C5 N16R8 | `IMU_CH_*`, `CHASSIS_QUAT_*` 100 Hz; `GPS_*` 10 Hz; `COCKPIT_BATTERY`, `COCKPIT_LINK` 1 Hz | logger, time master, LoRa, cockpit link |
-| `corner_fl/fr/bl/br` | 0x07..0x0A | C5 N8R8 | their `IMU_xx_*`, `WHEEL_SPEED_xx`, `SHOCK_POS_xx` 100 Hz; `TEMP_BRAKE_xx` 10 Hz | wheel hub, one firmware for all four |
-| `cockpit` | 0x0B | C5 N8R8 | `COCKPIT_BATTERY` (reported to the Central) | driver's display, WiFi only, own battery |
+| `corner_fl/fr/bl/br` | 0x07..0x0A | C5 N8R8 | their `IMU_xx_*`, `WHEEL_SPEED_xx` 100 Hz; `TEMP_BRAKE_xx` 10 Hz | wheel hub, one firmware for all four |
+| `cockpit` | 0x0B | C5 N8R8 | `COCKPIT_BATTERY` (reported to the Central) | driver's display (the BOM's "Cockpit PCB"), WiFi only, own battery |
 
 Node ids 1 (`imu`) and 4 (`temperature`) are retired (2027 layout); a log may still hold them.
 

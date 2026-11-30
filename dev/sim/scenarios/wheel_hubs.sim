@@ -1,12 +1,12 @@
 # The wheel hubs (2027 layout): each sends its suspension IMU, wheel speed,
-# shock position, and brake temperature on CAN, powered from the harness; the
+# and brake temperature on CAN, powered from the harness; the
 # Central logs them and the bus stays inside its budget. A hub that drops off
 # the bus is reported and its signals go stale, never zero.
 at 4.0  expect corners state == RUN
 at 4.0  expect WHEEL_SPEED_FL valid == 1
 at 4.0  expect WHEEL_SPEED_BR value > 100
-at 4.0  expect SHOCK_POS_FR value > 0
-at 4.0  expect SHOCK_POS_BL value < 0.25
+at 4.0  expect WHEEL_SPEED_FR value > 100
+at 4.0  expect WHEEL_SPEED_BL valid == 1
 at 4.0  expect TEMP_BRAKE_FL valid == 1
 at 4.0  expect TEMP_BRAKE_BR valid == 1
 at 4.0  expect COCKPIT_BATTERY valid == 1
@@ -20,12 +20,12 @@ at 8.0  connect corner_fl
 at 12.0 expect central event:NODE_FOUND >= 1
 at 12.0 expect WHEEL_SPEED_FL age_ms < 100
 
-# An open shock potentiometer is SENSOR_FAULT on that channel only.
-at 12.0 open SHOCK_POS_BR
-at 12.5 expect SHOCK_POS_BR reason == SENSOR_FAULT
+# An open brake IR thermometer is SENSOR_FAULT on that channel only.
+at 12.0 open TEMP_BRAKE_BR
+at 12.5 expect TEMP_BRAKE_BR reason == SENSOR_FAULT
 at 12.5 expect WHEEL_SPEED_BR valid == 1
 at 12.5 expect corner_br state == DEGRADED
-at 13.0 close SHOCK_POS_BR
-at 14.0 expect SHOCK_POS_BR valid == 1
+at 13.0 close TEMP_BRAKE_BR
+at 14.0 expect TEMP_BRAKE_BR valid == 1
 at 14.0 expect log intact == 1
 end 14.0

@@ -2,8 +2,8 @@
 #include "lbr.h"
 
 /*
- * Driver Input Controller (ESP32-C5, CAN node 3; the "cockpit PCB" of the
- * electronics BOM, on CAN): pedals and steering.
+ * Driver Input Controller (ESP32-C5, CAN node 3; the "Driver Inputs PCB" of
+ * the electronics BOM, on CAN): pedals and steering.
  *
  * Everything is the shared node runtime (lbrlib/components/lbr_node); the slots
  * the catalog marks input = "io" bind from menuconfig (main/Kconfig). The

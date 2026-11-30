@@ -28,7 +28,7 @@ at 10.0 expect IMU_BR_GYRO_Z valid == 1
 at 10.0 expect IMU_CH_ACCEL_X valid == 1
 at 10.0 expect CHASSIS_QUAT_W valid == 1
 at 10.0 expect WHEEL_SPEED_FL valid == 1
-at 10.0 expect SHOCK_POS_BR valid == 1
+at 10.0 expect WHEEL_SPEED_BR valid == 1
 at 10.0 expect TEMP_BRAKE_BL valid == 1
 at 10.0 expect TEMP_CVT valid == 1
 at 10.0 expect FUEL_FLOW value > 5

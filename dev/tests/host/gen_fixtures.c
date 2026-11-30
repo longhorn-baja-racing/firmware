@@ -479,15 +479,13 @@ static size_t bus_set(lbr_can_frame_t *f, uint64_t *t, uint8_t *flags)
     lbr_can_encode_data(lbr_frame_def(0x300), v, k - 2, &f[n]);
     t[n] = k * 10000u + 1300, flags[n++] = 0;
 
-    /* Wheel speed and shock position at the FR hub; the BR shock pot is open. */
+    /* Wheel speed at the FR hub; the BR hall sensor is open. */
     v[0] = fv(LBR_SIG_WHEEL_SPEED_FR, 512.0f);
-    v[1] = fv(LBR_SIG_SHOCK_POS_FR, 0.0423f);
     lbr_can_encode_data(lbr_frame_def(0x311), v, k - 1, &f[n]);
     t[n] = k * 10000u + 1350, flags[n++] = 0;
-    v[0] = fv(LBR_SIG_WHEEL_SPEED_BR, 0.0f);
-    lbr_sample_set_unavailable(&v[1], LBR_UNAVAIL_SENSOR_FAULT);
-    v[1].signal = LBR_SIG_SHOCK_POS_BR;
-    v[1].type   = LBR_VAL_F32;
+    lbr_sample_set_unavailable(&v[0], LBR_UNAVAIL_SENSOR_FAULT);
+    v[0].signal = LBR_SIG_WHEEL_SPEED_BR;
+    v[0].type   = LBR_VAL_F32;
     lbr_can_encode_data(lbr_frame_def(0x313), v, k - 1, &f[n]);
     t[n] = k * 10000u + 1400, flags[n++] = 0;
 

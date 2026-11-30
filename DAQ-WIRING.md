@@ -9,7 +9,7 @@ Items marked **(proposed)** are a starting design, not settled. Items marked **T
 carrying an ESP32-C5-WROOM-1 module.
 
 - 8 controllers on one CAN bus, all powered from the car's 12 V battery through the CAN harness: the Central Controller (logger), the Powertrain, Driver Input, and Stress Controllers, and 4 wheel hub PCBs, one at each corner.
-- 1 wireless Cockpit Controller (the driver's display; the BOM calls it "Dashboard") with its own battery, receiving data over 5 GHz WiFi from the Central Controller. In this project "dashboard" means the pit desktop app.
+- 1 wireless Cockpit Controller (the driver's display, the BOM's "Cockpit PCB") with its own battery, receiving data over 5 GHz WiFi from the Central Controller. In this project "dashboard" means the pit desktop app.
 - The Central Controller logs the whole CAN bus to microSD, sends telemetry off the car over LoRa, and carries the GPS receiver and the chassis IMU.
 - Pit: a Heltec WiFi LoRa 32 V3 (915 MHz) receives the LoRa telemetry.
 - The IMU Controller (CAN node 1) and the Temperature Controller (CAN node 4) of the 2026 outline are gone: the chassis IMU moved to the Central, the brake temperatures to the wheel hubs, the CVT temperature to the Powertrain. Their node ids are retired, never reused.
@@ -36,7 +36,6 @@ carrying an ESP32-C5-WROOM-1 module.
 - Suspension IMU, ISM330DHCX (SPI or I2C), mounted on the upright (not the spinning hub)
 - Wheel speed, hall effect sensor (pulse input)
 - Brake temperature, MLX90614 IR thermometer (I2C/SMBus, 3 V version, narrow field of view; set the emissivity for the rotor)
-- Shock position, linear potentiometer (ADC1 input)
 - One firmware runs on all four; the position (FL, FR, BL, BR) is set at build time. The BOM's RL/RR are the firmware's BL/BR.
 
 ### Central Controller, the logger (ESP32-C5-WROOM-1-N16R8, CAN node 6)
@@ -56,7 +55,7 @@ carrying an ESP32-C5-WROOM-1 module.
 - CVT temperature, MLX90614 IR thermometer
 - Fuel flow, inline low-flow sensor (pulse output) on the fuel line to the carburetor, nothing in the tank. Rules B.6.6: above the splash shield, 3/16 in SAE J30 line, metal clamps, gravity fed (no pumps), and it must not increase the fuel system's capacity (confirm with tech inspection)
 
-### Driver Input Controller, the "Cockpit PCB" of the BOM (ESP32-C5-WROOM-1-N8R8, CAN node 3)
+### Driver Input Controller, the "Driver Inputs PCB" of the BOM (ESP32-C5-WROOM-1-N8R8, CAN node 3)
 - CAN transceiver MCP2562FD
 - Brake pedal compression, linear potentiometer (ADC1)
 - Gas pedal compression, potentiometer (ADC1)
@@ -68,7 +67,7 @@ carrying an ESP32-C5-WROOM-1 module.
 - 8 strain gauges, each with bridge completion resistors on the PCB (0.1 %, low drift). The ADS131M08 has only an internal 1.2 V reference, so the bridge excitation must be a precision supply
 - **Input common mode:** at gains of 8 and above both ADC inputs must stay at or below AVDD - 1.8 V (1.5 V at 3.3 V; datasheet 6.3). A bridge excited at 3.3 V sits at about 1.65 V, so excite the bridges at about 2.5 V or less (or bias them lower, or use gain 4 or below). Optional: a divider of the excitation into REFIN makes the reading ratiometric (needs a firmware change). An RC anti-alias filter per input is recommended (the ADC runs at 250 samples/s, read at 100 Hz)
 
-### Cockpit Controller, the "Dashboard" PCB (ESP32-C5-WROOM-1-N8R8, own battery, not on CAN)
+### Cockpit Controller, the "Cockpit PCB" of the BOM (ESP32-C5-WROOM-1-N8R8, own battery, not on CAN)
 - SPI display, 2 buttons, 2 status LEDs
 - Battery, charger/protection, battery sense divider
 - Receives data from the Central Controller over 5 GHz WiFi
@@ -82,7 +81,7 @@ carrying an ESP32-C5-WROOM-1 module.
 FL hub (end) -- Driver Input -- FR hub -- Central -- Stress -- Powertrain -- BL hub -- BR hub (end)
      |                |              |        |          |           |            |         |
  IMU, wheel      pedals,         IMU, ...  SD, GPS,   8 strain   engine, CVT,  IMU, ...  IMU, ...
- speed, shock,   steering                  chassis    gauges     CVT temp,
+ speed,          steering                  chassis    gauges     CVT temp,
  brake temp                                IMU, LoRa             fuel flow
                                               ~
                                               ~ 5 GHz WiFi
@@ -96,7 +95,7 @@ FL hub (end) -- Driver Input -- FR hub -- Central -- Stress -- Powertrain -- BL 
 ## 6. CAN bus spec
 
 - One shared bus of 8 nodes, daisy-chained through every PCB in this order: FL hub (end), Driver Input, FR hub, Central, Stress, Powertrain, BL hub, BR hub (end).
-- **Bit rate: classic CAN at 1 Mbit/s (decision 2026-11-29).** The 2027 layout adds wheel speed and shock travel at 100 Hz on every hub; at 500 kbit/s the bus would plan about 60 %, over the 50 % ceiling. At 1 Mbit/s it plans about 30 %. The bus is classic CAN even though the transceivers (MCP2562FD) and the ESP32-C5 support CAN FD: FD would be a protocol change.
+- **Bit rate: classic CAN at 1 Mbit/s (decision 2026-11-29).** The 2027 layout adds an IMU and wheel speed at 100 Hz on every hub; at 500 kbit/s the bus would plan about 60 %, over the 50 % ceiling. At 1 Mbit/s it plans about 30 %. The bus is classic CAN even though the transceivers (MCP2562FD) and the ESP32-C5 support CAN FD: FD would be a protocol change.
 - Standard 11-bit IDs. Lower ID = higher priority on the bus.
 - Each ESP32-C5 uses its built-in CAN controller (TWAI) plus an MCP2562FD transceiver: VDD from the 5 V rail, VIO at 3.3 V so TXD/RXD connect directly to the ESP32, STBY tied low (it has an internal pull-up: left floating the transceiver stays in standby and silent).
 - 120 ohm termination on every board behind a solder jumper; close it on the two end boards only (FL hub and BR hub).
@@ -131,7 +130,7 @@ The firmware implements this map as a schema (`car/catalog.toml`, exported to `d
 | 0x308 | Central | Chassis IMU accel | 100 Hz | same as 0x300 |
 | 0x309 | Central | Chassis IMU gyro | 100 Hz | same as 0x301 |
 | 0x30E | Central | Chassis orientation | 100 Hz | 0-7: quaternion w, x, y, z as int16 (1/16384) |
-| 0x310 | FL hub | FL wheel | 100 Hz | 0-1: uint16 wheel speed (rpm), 2-3: int16 shock position (0.1 mm), 6-7: uint16 sample counter |
+| 0x310 | FL hub | FL wheel | 100 Hz | 0-1: uint16 wheel speed (rpm), 2-5: unused, 6-7: uint16 sample counter |
 | 0x311 | FR hub | FR wheel | 100 Hz | same as 0x310 |
 | 0x312 | BL hub | BL wheel | 100 Hz | same as 0x310 |
 | 0x313 | BR hub | BR wheel | 100 Hz | same as 0x310 |
@@ -154,9 +153,9 @@ The firmware implements this map as a schema (`car/catalog.toml`, exported to `d
 | 0x707-0x70A | FL, FR, BL, BR hub | Heartbeat | 1 Hz | same |
 | 0x700 + 16n + p | node n (2-10) | Health detail page p (0-11) **(added)** | 1 Hz | 0-7: one page of the full health record (versions, counters, bus errors, sync error) |
 
-Retired with the 2027 layout (a log may still hold them; never reuse): 0x201 fuel level, 0x30A-0x30D wheel hub batteries, 0x500 brake temps and 0x501 CVT temp from the Temperature Controller, and every id of nodes 1 and 4.
+Retired with the 2027 layout (a log may still hold them; never reuse): 0x201 fuel level, 0x30A-0x30D wheel hub batteries, 0x500 brake temps and 0x501 CVT temp from the Temperature Controller, and every id of nodes 1 and 4. The shock position signals (0x0331, 0x0333, 0x0335, 0x0337, once bytes 2-3 of 0x310-0x313) are retired too: the shock linear pots were dropped from the wheel hubs (2026-11-30).
 
-Scaling/units for pedals, steering, fuel flow, shock position, IMU, and stress values are **TBD** until the parts are calibrated; the firmware uses provisional scales (pedals 0.01 %, steering 0.1 deg, fuel flow 0.01 mL/min, shock 0.1 mm, accel 0.01 m/s^2, gyro 0.001 rad/s, stress 1 microstrain) recorded in the frame table, so changing one is a one-line schema change. Rates are starting points.
+Scaling/units for pedals, steering, fuel flow, IMU, and stress values are **TBD** until the parts are calibrated; the firmware uses provisional scales (pedals 0.01 %, steering 0.1 deg, fuel flow 0.01 mL/min, accel 0.01 m/s^2, gyro 0.001 rad/s, stress 1 microstrain) recorded in the frame table, so changing one is a one-line schema change. Rates are starting points.
 
 Firmware conventions on top of the table:
 
@@ -198,11 +197,11 @@ What the firmware does today (`lbrlib/components/wlink`, exercised by the simula
 
 - IMUs: 5 (4 suspension IMUs on the wheel hubs, 1 chassis IMU on the Central)
 - GPS: 1 (on the Central)
-- Wheel hubs: 4 wheel speed, 4 shock position, 4 brake temperature
+- Wheel hubs: 4 wheel speed, 4 brake temperature
 - Powertrain: 4 (engine speed, CVT speed, CVT temperature, fuel flow)
 - Driver inputs: 3 (brake pedal, gas pedal, steering angle)
 - Strain gauges: 8
-- Total: 37 sensors, 8 CAN controllers (4 of them wheel hubs), 1 cockpit node, 1 LoRa radio on the car, 1 LoRa receiver in the pit
+- Total: 33 sensors, 8 CAN controllers (4 of them wheel hubs), 1 cockpit node, 1 LoRa radio on the car, 1 LoRa receiver in the pit
 - ESP32s: 8x ESP32-C5-WROOM-1-N8R8 (4 wheel hubs, powertrain, driver input, stress, cockpit), 1x ESP32-C5-WROOM-1-N16R8 (Central), 1x Heltec WiFi LoRa 32 V3 (pit)
 
 ## 11. Still TBD

@@ -39,7 +39,7 @@ are grouped like the CAN map, in the high byte:
 | --- | --- | --- |
 | `0x01xx` | Driver inputs | `driver_input` |
 | `0x02xx` | Powertrain: engine and CVT speed, fuel flow | `powertrain` |
-| `0x03xx` | IMUs (four suspension, chassis), chassis orientation, wheel speed and shock travel | `corner_fl` .. `corner_br`, `central` |
+| `0x03xx` | IMUs (four suspension, chassis), chassis orientation, wheel speed | `corner_fl` .. `corner_br`, `central` |
 | `0x04xx` | Stress sensors | `stress` |
 | `0x05xx` | Temperatures: brakes, CVT | `corner_fl` .. `corner_br`, `powertrain` |
 | `0x06xx` | GPS, cockpit link | `central` |
@@ -360,6 +360,9 @@ that tracks offset and rate:
   battery frames (0x30A..0x30D) are gone; the bus runs at 1 Mbit/s. Retired ids are listed in
   `[retired]` of `car/catalog.toml` and in [`can-ids.md`](can-ids.md). Log format and CSV export
   are unchanged.
+  Catalog revision (2026-11-30, still protocol 6): the wheel hubs' shock position signals
+  (`SHOCK_POS_*`, 0x0331..0x0337 odd) are retired; frames 0x310..0x313 keep wheel speed in bytes
+  0..1 and the counter in bytes 6..7, so only the catalog hash changes (2463738625 -> 468355421).
 - **5** (2026-11): a sample counter in every frame with two free bytes; stress in three frames.
 
 ## Golden fixtures

@@ -7,10 +7,9 @@ menu "LBR corner inputs"
         string "Slot 'wheel' input spec"
         default ""
         help
-            Channels, in order: WHEEL_SPEED_FL, SHOCK_POS_FL (frame 0x310)
-            on corner_fl; the matching channels on corner_fr, corner_bl,
-            corner_br. Typically a pulse input (wheel speed hall sensor) and
-            an adc input (shock linear potentiometer).
+            Channels, in order: WHEEL_SPEED_FL (frame 0x310) on corner_fl;
+            the matching channels on corner_fr, corner_bl, corner_br.
+            Typically a pulse input (wheel speed hall sensor).
             Empty = not fitted (or simulated with LBR_SENSOR_SIM). Otherwise one
             ';'-separated entry per channel using the on-chip inputs: '-',
             'adc ...', 'pulse ...', or 'din ...'. Syntax and examples are in

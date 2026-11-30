@@ -18,7 +18,7 @@ MCP2562FD transceiver. Nodes 1 (`imu`) and 4 (`temperature`) are retired.
 | `powertrain` | N8R8 | 12 V harness | CAN | engine speed (spark plug pickup), CVT speed (hall), CVT temperature (MLX90614), fuel flow (pulse) | no |
 | `driver_input` | N8R8 | 12 V harness | CAN | brake and gas pedal pots, steering (AS5600 analog out) | no |
 | `stress` | N8R8 | 12 V harness | CAN | strain gauges 1..8 (ADS131M08) | no |
-| `corner` (x4) | N8R8 | 12 V harness | CAN (FL and BR are the chain ends) | suspension IMU (ISM330DHCX), wheel speed (hall), shock position (linear pot), brake temperature (MLX90614) | no |
+| `corner` (x4) | N8R8 | 12 V harness | CAN (FL and BR are the chain ends) | suspension IMU (ISM330DHCX), wheel speed (hall), brake temperature (MLX90614) | no |
 | `cockpit` | N8R8 | own battery | WiFi to the Central | own battery level | no |
 
 One `corner` firmware runs on all four wheel hub nodes; `CONFIG_LBR_CORNER_POSITION` (FL, FR, BL,
@@ -41,7 +41,7 @@ Set per node with `idf.py menuconfig` or in that node's `sdkconfig.defaults` onc
 | Wheel hub IMU (ISM330DHCX, SPI2) | `CONFIG_LBR_CORNER_IMU_SPI_{SCLK,MOSI,MISO,CS}_GPIO` | corner |
 | IR thermometer (MLX90614, I2C0 100 kHz) | `CONFIG_LBR_CORNER_IR_{SDA,SCL}_GPIO`, `_ADDR`; `CONFIG_LBR_POWERTRAIN_IR_{SDA,SCL}_GPIO`, `_ADDR` | corner (brake), powertrain (CVT) |
 | Strain ADC (ADS131M08, SPI2 mode 1, 4 MHz) | `CONFIG_LBR_STRESS_ADC_{SCLK,MOSI,MISO,CS}_GPIO`, `_DRDY_GPIO` and `_SYNC_RST_GPIO` (optional; tie SYNC/RESET high if unwired) | stress |
-| On-chip ADC / pulse / digital inputs | `CONFIG_LBR_IO_<SLOT>` input specs (pins inside the spec, see [`sensors.md`](sensors.md)) | powertrain (speeds, fuel flow), driver_input, corner (wheel speed, shock), cockpit battery |
+| On-chip ADC / pulse / digital inputs | `CONFIG_LBR_IO_<SLOT>` input specs (pins inside the spec, see [`sensors.md`](sensors.md)) | powertrain (speeds, fuel flow), driver_input, corner (wheel speed), cockpit battery |
 
 Every pin is a menuconfig setting under the node's own menu (`car/nodes/<app>/main/Kconfig.projbuild`)
 or LBRLib's, all -1 until the schematics confirm them. I2C lines need external 3.3 V pull-ups
