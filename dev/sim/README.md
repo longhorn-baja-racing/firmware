@@ -84,6 +84,7 @@ The same language in the UI console, in scenarios, and on `lbr_sim --interactive
 | `reboot <node>`, `power <node> on\|off` | software reset / power cycle (power off loses unwritten log data) |
 | `sd [node] remove\|insert\|fail <n>` | the Central's (default) or a node's SD card |
 | `drive race\|idle` | vehicle on the course or idling in the pit |
+| `logic RESET <task>` | a car logic command to the Central, as USB `LOGIC RESET fuel` |
 | `expect <target> <metric> <op> <value>` | a check (see below) |
 
 Nodes: `central powertrain driver_input stress corner_fl corner_fr corner_bl corner_br
@@ -122,6 +123,8 @@ build-dev/sim/lbr_sim --seed 7 --duration 30                       # just run, p
 | `wheel_hubs` | wheel speed and brake temperature from every hub, a hub off the bus and back, an open brake IR thermometer |
 | `node_missing` | a board that never comes up (the powertrain), reported missing, then found |
 | `car_logic` | derived outputs (CVT ratio, fuel used, overheat alarms) and their reasons when inputs are gone |
+| `logic_plausibility` | one dead brake thermometer next to a hot brake, a fuel flow or CVT pickup reading 0 when it cannot (pulse inputs), idle and engine stopped |
+| `fuel_keep` | fuel used kept across a reboot and a power cycle of the Central (marked incomplete), `logic RESET fuel` at a refuel |
 | `can_faults` | unplugged CAN cable (node lost / found), bus-off recovery, a wheel hub off the bus, noisy bus |
 | `wifi` | cockpit datagram loss (counted), the cockpit out of range and back, low battery |
 | `time_sync` | +/-400 ppm crystals, Central reboot and new epoch |
