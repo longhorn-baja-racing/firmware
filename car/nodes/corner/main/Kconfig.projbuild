@@ -28,6 +28,7 @@ menu "LBR corner node"
 
         config LBR_CORNER_IMU_SPI_SCLK_GPIO
             int "SPI SCLK GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
@@ -38,6 +39,7 @@ menu "LBR corner node"
 
         config LBR_CORNER_IMU_SPI_MOSI_GPIO
             int "SPI MOSI GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
@@ -46,6 +48,7 @@ menu "LBR corner node"
 
         config LBR_CORNER_IMU_SPI_MISO_GPIO
             int "SPI MISO GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
@@ -54,6 +57,7 @@ menu "LBR corner node"
 
         config LBR_CORNER_IMU_SPI_CS_GPIO
             int "SPI CS GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
@@ -66,6 +70,7 @@ menu "LBR corner node"
 
         config LBR_CORNER_IR_SDA_GPIO
             int "I2C SDA GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
@@ -76,6 +81,7 @@ menu "LBR corner node"
 
         config LBR_CORNER_IR_SCL_GPIO
             int "I2C SCL GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help

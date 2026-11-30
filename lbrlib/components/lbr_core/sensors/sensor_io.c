@@ -115,6 +115,7 @@ enum {
     K_PULL     = 1u << 18,
     K_ACTIVE   = 1u << 19,
     K_DEBOUNCE = 1u << 20,
+    K_FILTER   = 1u << 21,
 };
 
 typedef struct {
@@ -147,6 +148,7 @@ static const key_def_t k_keys[] = {
     {"pull", K_PULL, KIND_BIT(LBR_IO_PULSE) | KIND_BIT(LBR_IO_DIN)},
     {"active", K_ACTIVE, KIND_BIT(LBR_IO_DIN)},
     {"debounce_ms", K_DEBOUNCE, KIND_BIT(LBR_IO_DIN)},
+    {"filter_ns", K_FILTER, KIND_BIT(LBR_IO_PULSE)},
 };
 
 static const key_def_t *find_key(const char *name)
@@ -173,9 +175,10 @@ static void chan_defaults(lbr_io_chan_t *c, lbr_io_kind_t kind)
             c->u.adc.max   = INFINITY;
             break;
         case LBR_IO_PULSE:
-            c->u.pulse.gpio     = -1;
-            c->u.pulse.stall_ms = 2000;
-            c->u.pulse.pull     = LBR_IO_PULL_NONE;
+            c->u.pulse.gpio      = -1;
+            c->u.pulse.stall_ms  = 2000;
+            c->u.pulse.pull      = LBR_IO_PULL_NONE;
+            c->u.pulse.filter_ns = LBR_IO_PULSE_FILTER_NS;
             break;
         case LBR_IO_DIN:
             c->u.din.pull        = LBR_IO_PULL_UP;
@@ -277,6 +280,12 @@ static bool apply_key(lbr_io_chan_t *c, uint32_t bit, const char *v)
             return true;
         case K_DEBOUNCE:
             return parse_uint(v, 0, 1000, &c->u.din.debounce_ms);
+        case K_FILTER:
+            if (!parse_uint(v, 0, LBR_IO_PULSE_FILTER_NS_MAX, &u)) {
+                return false;
+            }
+            c->u.pulse.filter_ns = (uint16_t)u;
+            return true;
         default:
             return false;
     }

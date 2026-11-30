@@ -97,7 +97,7 @@ void lbr_sh2_set_feature(uint8_t out[LBR_SH2_SET_FEATURE_SIZE], uint8_t report_i
 /* Which orientation report the hub runs. */
 typedef enum : uint8_t {
     LBR_BNO085_RV_ROTATION = 0, /* Rotation Vector: accel + gyro + magnetometer (heading) */
-    LBR_BNO085_RV_GAME     = 1, /* Game Rotation Vector: no magnetometer, heading drifts */
+    LBR_BNO085_RV_GAME = 1, /* Game Rotation Vector: no magnetometer, heading drifts (default) */
 } lbr_bno085_rv_t;
 
 /* The three report groups, in channel order. */
@@ -138,6 +138,9 @@ typedef struct {
     uint32_t oversize;       /* transfers longer than the host buffer, discarded */
     uint8_t  next_seq[LBR_SHTP_CHANNELS];
     bool     seq_known[LBR_SHTP_CHANNELS];
+    bool     hdr_pending; /* a header-only read was checked; its full read follows */
+    uint8_t  hdr_channel;
+    uint8_t  hdr_seq;
 } lbr_bno085_t;
 
 void lbr_bno085_init(lbr_bno085_t *s, lbr_bno085_rv_t rv);
@@ -153,6 +156,20 @@ uint8_t lbr_bno085_rv_report(const lbr_bno085_t *s);
  */
 void lbr_bno085_on_transfer(lbr_bno085_t *s, const uint8_t *buf, size_t n, uint64_t now_us);
 
+/*
+ * The 4-byte header read that precedes each full read on I2C ([DS] 1.3.1).
+ * The hub numbers every read it answers: SHTP 1000-3535 2.3.1, "the sequence
+ * number is incremented for each read", so the header-only read uses one
+ * number and the full read that follows (the rest, behind a continuation
+ * header) the next. CEVA's reference receiver ([LIB] shtp.c rxAssemble)
+ * checks every header it gets against the expected number. This checks the
+ * header read and lets the full read that follows carry either the same
+ * number (a hub that repeats the transfer) or the next one, so neither
+ * behavior counts a false sequence error. Empty headers (length 0) are not
+ * transfers and are ignored.
+ */
+void lbr_bno085_on_header(lbr_bno085_t *s, const uint8_t hdr[LBR_SHTP_HEADER_SIZE]);
+
 /* A transfer too long for the host buffer, read in chunks and discarded:
  * `hdr` is the header of each chunk read (`first` for the first), which keeps
  * the sequence check in step and counts the transfer once in `oversize`. */
@@ -164,10 +181,14 @@ void lbr_bno085_clear(lbr_bno085_t *s);
 /*
  * Fill the 10 channels from the latest reports at local time `now_us`: a
  * group older than `stale_us` (or never seen) reads NO_DATA; a quaternion
- * the hub marks unreliable (status 0) reads NOT_CALIBRATED, one far from
- * unit length OUT_OF_RANGE. Acceleration and rate are reported whatever
- * their status (the status is the hub's calibration estimate, see
- * lbr_bno085_calibrated).
+ * far from unit length OUT_OF_RANGE. A Game Rotation Vector the hub marks
+ * unreliable (status 0: accelerometer and gyroscope not yet trusted) reads
+ * NOT_CALIBRATED. The magnetometer Rotation Vector's status tracks the
+ * heading accuracy alone ([SH2] 6.5.18: the accuracy estimate is the
+ * heading's), which near the steel frame stays low while pitch and roll are
+ * fine, so its quaternion is reported whatever its status; like
+ * acceleration and rate, the status only feeds lbr_bno085_calibrated (the
+ * heartbeat's calibration flag).
  */
 void lbr_bno085_fill(const lbr_bno085_t *s, uint64_t now_us, uint64_t stale_us, lbr_channels *ch);
 

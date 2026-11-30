@@ -26,6 +26,10 @@ static lbr_mlx90614_t cvt_ir = {
 static void init(lbr_node *n)
 {
     lbr_bind(n, POWERTRAIN_SLOT_CVT, &lbr_mlx90614, &cvt_ir);
+    /* The emissivity setting in every session config (sensor.<i>.params). */
+    if (n->sensors[POWERTRAIN_SLOT_CVT].driver == &lbr_mlx90614) {
+        n->sensors[POWERTRAIN_SLOT_CVT].params = lbr_mlx90614_probe(&cvt_ir);
+    }
 }
 
 LBR_NODE_MAIN(&lbr_plan_powertrain, .init = init);

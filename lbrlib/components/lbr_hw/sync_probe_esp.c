@@ -49,9 +49,8 @@ void lbr_sync_probe_start(void)
 {
 #if CONFIG_LBR_SYNC_PROBE_GPIO >= 0
     gpio_num_t pin = (gpio_num_t)CONFIG_LBR_SYNC_PROBE_GPIO;
-    if (!GPIO_IS_VALID_OUTPUT_GPIO(pin)) {
-        ESP_LOGE(TAG, "sync probe: GPIO %d cannot drive an output", (int)pin);
-        return;
+    if (!lbr_pin_ok("sync probe", (int)pin, LBR_PIN_OUTPUT)) {
+        return; /* not usable on this chip (logged) */
     }
     gpio_config_t io = {.pin_bit_mask = 1ull << pin, .mode = GPIO_MODE_OUTPUT};
     if (gpio_config(&io) != ESP_OK || gpio_set_level(pin, 0) != ESP_OK) {

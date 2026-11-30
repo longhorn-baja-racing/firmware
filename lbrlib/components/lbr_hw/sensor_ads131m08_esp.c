@@ -4,6 +4,8 @@
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lbr/board.h"
 #include "lbr/bus_esp.h"
 #include "lbr/part_ads131m08_esp.h"
 
@@ -24,6 +26,12 @@ static const char *TAG = "ads131m08";
  * waits tREGACQ (5 us, 6.7) before talking to it; waited 100 us. */
 #define RESET_LOW_US   1000
 #define REGACQ_WAIT_US 100
+
+/* The collector: a frame every 2 ms keeps the two-deep FIFO (8 ms at 250 SPS)
+ * from ever overflowing; above the acquisition tasks (10), below CAN RX (12). */
+#define COLLECT_MS    2
+#define COLLECT_PRIO  11
+#define COLLECT_STACK 3072
 
 static void log_once(lbr_ads131m08_t *a, const char *why)
 {
@@ -122,17 +130,80 @@ static bool expect(const lbr_ads131m08_frame_t *f, uint16_t mask, uint16_t want)
     return f->crc_ok && (f->response & mask) == want;
 }
 
+/* Clock out every conversion into the window (see the header). */
+static void collect_task(void *arg)
+{
+    lbr_ads131m08_t *a = arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(COLLECT_MS) > 0 ? pdMS_TO_TICKS(COLLECT_MS) : 1);
+        if (!a->collecting || (a->drdy_gpio >= 0 && gpio_get_level(a->drdy_gpio) != 0)) {
+            continue; /* not configured, or DRDY high: no new conversion */
+        }
+        xSemaphoreTake(a->spi_lock, portMAX_DELAY);
+        lbr_ads131m08_frame_t f;
+        bool                  ok = a->collecting && !a->spi_stuck;
+        if (ok) {
+            ok = xfer(a, LBR_ADS131M08_CMD_NULL, NULL, 0, &f) == 0;
+        }
+        xSemaphoreGive(a->spi_lock);
+        if (!a->collecting) {
+            continue;
+        }
+        portENTER_CRITICAL(&a->acc_mux);
+        if (ok) {
+            lbr_ads131m08_acc_add(&a->acc, &f);
+        } else if (a->acc.bad_xfer < UINT16_MAX) {
+            a->acc.bad_xfer++;
+        }
+        portEXIT_CRITICAL(&a->acc_mux);
+    }
+}
+
+static int ads_start_locked(lbr_ads131m08_t *a);
+
 static int ads_start(void *self)
 {
-    lbr_ads131m08_t *a = self;
+    lbr_ads131m08_t *a   = self;
+    const char      *bad = lbr_ads131m08_common_mode_error(&a->cal);
+    if (bad != NULL) {
+        log_once(a, bad); /* also in the session params (lbr_ads131m08_params) */
+        return -1;
+    }
     if (a->sclk_gpio < 0 || a->mosi_gpio < 0 || a->miso_gpio < 0 || a->cs_gpio < 0) {
         log_once(a, "SCLK, MOSI, MISO, or CS pin unset");
+        return -1;
+    }
+    if (!lbr_pin_ok("ADS131M08 CS", a->cs_gpio, LBR_PIN_OUTPUT) ||
+        !lbr_pin_ok("ADS131M08 DRDY", a->drdy_gpio, LBR_PIN_OPTIONAL) ||
+        !lbr_pin_ok("ADS131M08 SYNC/RESET", a->sync_rst_gpio, LBR_PIN_OUTPUT | LBR_PIN_OPTIONAL)) {
+        log_once(a, "a pin is not usable on this chip");
         return -1;
     }
     if (!lbr_ads131m08_cal_valid(&a->cal)) {
         log_once(a, "invalid gain, bridge, excitation, or gauge factor");
         return -1;
     }
+    if (a->collector == NULL) {
+        if (a->spi_lock == NULL) {
+            portMUX_INITIALIZE(&a->acc_mux);
+            a->spi_lock = xSemaphoreCreateMutex();
+        }
+        if (a->spi_lock == NULL || xTaskCreate(collect_task, "ads_collect", COLLECT_STACK, a,
+                                               COLLECT_PRIO, &a->collector) != pdPASS) {
+            log_once(a, "no memory for the collector task");
+            a->collector = NULL;
+            return -1;
+        }
+    }
+    a->collecting = false;
+    xSemaphoreTake(a->spi_lock, portMAX_DELAY);
+    int rc = ads_start_locked(a);
+    xSemaphoreGive(a->spi_lock);
+    return rc;
+}
+
+static int ads_start_locked(lbr_ads131m08_t *a)
+{
     if (a->spi_stuck) {
         log_once(a, "an SPI transfer never finished; reboot needed");
         return -1;
@@ -191,41 +262,33 @@ static int ads_start(void *self)
         }
     }
     /* The filter restarts with the new OSR (settles in 33368 CLKIN periods,
-     * about 4 ms, Table 8-3): the first read is dropped as NO_DATA. */
+     * about 4 ms, Table 8-3): the first window is dropped as NO_DATA. */
     a->settle_reads = 1;
-    ESP_LOGI(TAG, "up: gain %u, %u SPS", (unsigned)a->cal.gain, LBR_ADS131M08_ODR_SPS);
+    portENTER_CRITICAL(&a->acc_mux);
+    a->acc = (lbr_ads131m08_acc_t){0};
+    portEXIT_CRITICAL(&a->acc_mux);
+    a->collecting = true;
+    ESP_LOGI(TAG, "up: gain %u, %u SPS, each read the mean of its window", (unsigned)a->cal.gain,
+             LBR_ADS131M08_ODR_SPS);
     a->last_error = NULL;
     return 0;
 }
 
-static bool status_ok(uint16_t status)
-{
-    return (status & LBR_ADS131M08_STATUS_WLENGTH) == LBR_ADS131M08_STATUS_WL_24 &&
-           (status & LBR_ADS131M08_STATUS_RESET) == 0;
-}
-
 static int ads_read(void *self, lbr_channels *ch)
 {
-    lbr_ads131m08_t *a = self;
-    if (a->drdy_gpio >= 0 && gpio_get_level(a->drdy_gpio) != 0) {
-        lbr_ch_missing_all(ch, LBR_UNAVAIL_NO_DATA); /* DRDY high: no new conversion */
-        return 0;
-    }
-    lbr_ads131m08_frame_t older;
-    lbr_ads131m08_frame_t newest;
-    if (xfer(a, LBR_ADS131M08_CMD_NULL, NULL, 0, &older) != 0 ||
-        xfer(a, LBR_ADS131M08_CMD_NULL, NULL, 0, &newest) != 0) {
+    lbr_ads131m08_t    *a = self;
+    lbr_ads131m08_acc_t w;
+    portENTER_CRITICAL(&a->acc_mux);
+    w      = a->acc;
+    a->acc = (lbr_ads131m08_acc_t){0};
+    portEXIT_CRITICAL(&a->acc_mux);
+    if (a->spi_stuck) {
         lbr_ch_missing_all(ch, LBR_UNAVAIL_BUS_ERROR);
-        return a->spi_stuck ? -1 : 0;
+        return -1;
     }
-    if (!older.crc_ok || !newest.crc_ok) {
-        lbr_ch_missing_all(ch, LBR_UNAVAIL_BUS_ERROR);
-        return 0;
-    }
-    /* Both responses are STATUS (each answers a NULL). */
-    if (!status_ok(older.response) || !status_ok(newest.response)) {
-        ESP_LOGW(TAG, "STATUS %04x / %04x: the part reset or lost its configuration",
-                 older.response, newest.response);
+    if (lbr_ads131m08_acc_fill(&w, &a->cal, ch) != 0) {
+        ESP_LOGW(TAG, "STATUS %04x: the part reset or lost its configuration", w.last_bad_status);
+        a->collecting = false;
         return -1;
     }
     if (a->settle_reads > 0) {
@@ -233,16 +296,8 @@ static int ads_read(void *self, lbr_channels *ch)
         lbr_ch_missing_all(ch, LBR_UNAVAIL_NO_DATA);
         return 0;
     }
-    uint16_t fresh = (older.response | newest.response) & LBR_ADS131M08_STATUS_DRDY;
-    for (size_t i = 0; i < LBR_ADS131M08_CHANNELS && i < lbr_ch_count(ch); i++) {
-        int32_t code = newest.code[i];
-        if ((fresh & (1u << i)) == 0) {
-            lbr_ch_missing(ch, i, LBR_UNAVAIL_NO_DATA);
-        } else if (lbr_ads131m08_clipped(code)) {
-            lbr_ch_missing(ch, i, LBR_UNAVAIL_OUT_OF_RANGE);
-        } else {
-            lbr_ch_f32(ch, i, lbr_ads131m08_microstrain(&a->cal, i, code));
-        }
+    for (size_t i = 0; i < LBR_ADS131M08_CHANNELS; i++) {
+        a->conversions += w.n[i];
     }
     return 0;
 }

@@ -333,18 +333,29 @@ static void test_parse_zero(void)
 static void test_params(void)
 {
     lbr_ads131m08_cal_t cal = cal_default();
-    char                buf[256];
-    size_t              n = lbr_ads131m08_params(&cal, buf, sizeof buf);
-    CHECK(strcmp(buf, "ads131m08 gain=32 osr=16384 odr_sps=250 bridge=quarter excitation_mv=3300 "
-                      "gf_x1000=2000 zero_uv=none") == 0);
+    cal.excitation_mv       = 2500;
+    char   buf[320];
+    size_t n = lbr_ads131m08_params(&cal, buf, sizeof buf);
+    CHECK(strcmp(buf, "ads131m08 gain=32 osr=16384 odr_sps=250 avg=window bridge=quarter "
+                      "excitation_mv=2500 gf_x1000=2000 zero_uv=none") == 0);
     CHECK_EQ_U(n, strlen(buf));
 
     cal.bridge    = LBR_BRIDGE_HALF;
     cal.zeroed    = true;
     cal.zero_text = "1,2,3,4,5,6,7,8";
     lbr_ads131m08_params(&cal, buf, sizeof buf);
-    CHECK(strcmp(buf, "ads131m08 gain=32 osr=16384 odr_sps=250 bridge=half excitation_mv=3300 "
-                      "gf_x1000=2000 zero_uv=1,2,3,4,5,6,7,8") == 0);
+    CHECK(strcmp(buf, "ads131m08 gain=32 osr=16384 odr_sps=250 avg=window bridge=half "
+                      "excitation_mv=2500 gf_x1000=2000 zero_uv=1,2,3,4,5,6,7,8") == 0);
+    for (const char *p = buf; *p; p++) {
+        CHECK(*p >= 0x20 && *p <= 0x7E);
+    }
+
+    /* A refused calibration says why in the session params. */
+    cal.excitation_mv = 3300;
+    lbr_ads131m08_params(&cal, buf, sizeof buf);
+    CHECK(strstr(buf, "excitation_mv=3300") != NULL);
+    CHECK(strstr(buf, " config_error=") != NULL);
+    CHECK(strstr(buf, "1500mV") != NULL);
     for (const char *p = buf; *p; p++) {
         CHECK(*p >= 0x20 && *p <= 0x7E);
     }
@@ -353,6 +364,126 @@ static void test_params(void)
     n = lbr_ads131m08_params(&cal, small, sizeof small);
     CHECK_EQ_U(n, 9);
     CHECK(strcmp(small, "ads131m08") == 0);
+}
+
+/* SBAS950B 6.3: at gain >= 8 the inputs must stay at or below AVDD - 1.8 V
+ * = 1500 mV; a bridge sits at half its excitation. */
+static void test_common_mode(void)
+{
+    lbr_ads131m08_cal_t cal = cal_default();
+    cal.excitation_mv       = 3300; /* 1650 mV at gain 32 */
+    CHECK(lbr_ads131m08_common_mode_error(&cal) != NULL);
+    cal.excitation_mv = 3002; /* 1501 mV */
+    CHECK(lbr_ads131m08_common_mode_error(&cal) != NULL);
+    cal.excitation_mv = 3000; /* 1500 mV: at the limit */
+    CHECK(lbr_ads131m08_common_mode_error(&cal) == NULL);
+    cal.excitation_mv = 2500; /* the default */
+    CHECK(lbr_ads131m08_common_mode_error(&cal) == NULL);
+    cal.excitation_mv = 3300;
+    for (unsigned g = 1; g <= 128; g *= 2) {
+        cal.gain = (uint8_t)g;
+        CHECK((lbr_ads131m08_common_mode_error(&cal) != NULL) == (g >= 8));
+    }
+}
+
+/* A frame as the collector reads it, decoded. */
+static lbr_ads131m08_frame_t frame(uint16_t status, int32_t code0, int32_t code1, bool crc_ok)
+{
+    lbr_ads131m08_frame_t f = {.response = status, .crc_ok = crc_ok};
+    f.code[0]               = code0;
+    f.code[1]               = code1;
+    return f;
+}
+
+static void test_average(void)
+{
+    lbr_ads131m08_cal_t cal = cal_default();
+    lbr_reading_t       out[LBR_ADS131M08_CHANNELS];
+    lbr_channels        ch  = {.out = out, .n = LBR_ADS131M08_CHANNELS};
+    const uint16_t      ok2 = LBR_ADS131M08_STATUS_WL_24 | 0x03u; /* DRDY0, DRDY1 */
+
+    /* Three conversions in a window: the mean, not the newest. */
+    lbr_ads131m08_acc_t   a  = {0};
+    lbr_ads131m08_frame_t f1 = frame(ok2, 100000, -10, true);
+    lbr_ads131m08_frame_t f2 = frame(ok2, 200000, -20, true);
+    lbr_ads131m08_frame_t f3 = frame(ok2, 600000, -30, true);
+    lbr_ads131m08_acc_add(&a, &f1);
+    lbr_ads131m08_acc_add(&a, &f2);
+    lbr_ads131m08_acc_add(&a, &f3);
+    /* A frame read before the next conversion: no DRDY bits, not counted. */
+    lbr_ads131m08_frame_t idle = frame(LBR_ADS131M08_STATUS_WL_24, 999999, 999999, true);
+    lbr_ads131m08_acc_add(&a, &idle);
+    CHECK_EQ_U(a.n[0], 3);
+    CHECK_EQ_U(a.frames, 4);
+    CHECK_EQ_I(lbr_ads131m08_acc_fill(&a, &cal, &ch), 0);
+    CHECK(out[0].valid);
+    CHECK(fabsf(out[0].v.f32 - lbr_ads131m08_microstrain(&cal, 0, 300000)) < 1e-3f);
+    CHECK(out[1].valid);
+    CHECK(fabsf(out[1].v.f32 - lbr_ads131m08_microstrain(&cal, 1, -20)) < 1e-3f);
+    /* Channels with no conversion in the window: NO_DATA, never zero. */
+    CHECK(!out[2].valid);
+    CHECK_EQ_U(out[2].reason, LBR_UNAVAIL_NO_DATA);
+
+    /* A mean that is not a whole code keeps its fraction. */
+    lbr_ads131m08_acc_t   b  = {0};
+    lbr_ads131m08_frame_t g1 = frame(ok2, 1, 0, true);
+    lbr_ads131m08_frame_t g2 = frame(ok2, 2, 0, true);
+    lbr_ads131m08_acc_add(&b, &g1);
+    lbr_ads131m08_acc_add(&b, &g2);
+    lbr_ads131m08_acc_fill(&b, &cal, &ch);
+    CHECK(fabsf(out[0].v.f32 - lbr_ads131m08_microstrain_f(&cal, 0, 1.5f)) < 1e-6f);
+    CHECK(out[0].v.f32 > lbr_ads131m08_microstrain(&cal, 0, 1));
+
+    /* One clipped conversion makes the channel OUT_OF_RANGE for the window;
+     * a bad CRC is dropped (and alone leaves BUS_ERROR). */
+    lbr_ads131m08_acc_t   c  = {0};
+    lbr_ads131m08_frame_t h1 = frame(ok2, LBR_ADS131M08_CODE_MAX, 5, true);
+    lbr_ads131m08_frame_t h2 = frame(ok2, 10, 5, true);
+    lbr_ads131m08_frame_t h3 = frame(ok2, 10, 5, false);
+    lbr_ads131m08_acc_add(&c, &h1);
+    lbr_ads131m08_acc_add(&c, &h2);
+    lbr_ads131m08_acc_add(&c, &h3);
+    CHECK_EQ_U(c.bad_crc, 1);
+    CHECK_EQ_I(lbr_ads131m08_acc_fill(&c, &cal, &ch), 0);
+    CHECK_EQ_U(out[0].reason, LBR_UNAVAIL_OUT_OF_RANGE);
+    CHECK(!out[0].valid);
+    CHECK(out[1].valid);
+    lbr_ads131m08_acc_t d = {0};
+    lbr_ads131m08_acc_add(&d, &h3);
+    lbr_ads131m08_acc_fill(&d, &cal, &ch);
+    CHECK_EQ_U(out[0].reason, LBR_UNAVAIL_BUS_ERROR);
+    lbr_ads131m08_acc_t e = {.bad_xfer = 1};
+    lbr_ads131m08_acc_fill(&e, &cal, &ch);
+    CHECK_EQ_U(out[0].reason, LBR_UNAVAIL_BUS_ERROR);
+
+    /* A STATUS showing a reset (or 16-bit words): the part must be restarted. */
+    lbr_ads131m08_acc_t   r   = {0};
+    lbr_ads131m08_frame_t rst = frame(ok2 | LBR_ADS131M08_STATUS_RESET, 1, 1, true);
+    lbr_ads131m08_acc_add(&r, &rst);
+    CHECK(lbr_ads131m08_acc_fill(&r, &cal, &ch) < 0);
+    CHECK_EQ_U(r.last_bad_status, ok2 | LBR_ADS131M08_STATUS_RESET);
+    CHECK(!lbr_ads131m08_status_ok(0x0003u)); /* WLENGTH 00 = 16 bit */
+    CHECK(lbr_ads131m08_status_ok(ok2));
+
+    /* The window's response: a 10 ms boxcar has a null at 100 Hz. At 250 SPS
+     * over 0.1 s (ten windows of 2 or 3 conversions alternating as the
+     * phases fall), a 100 Hz tone averages to almost nothing per window,
+     * while the newest-sample read would return its full swing. */
+    double worst = 0.0;
+    int    k     = 0;
+    for (int w = 0; w < 10; w++) {
+        lbr_ads131m08_acc_t acc = {0};
+        for (; k * 4 < (w + 1) * 10; k++) { /* conversions at 4 ms, windows of 10 ms */
+            double  t  = k * 0.004;
+            int32_t cd = (int32_t)(100000.0 * sin(2.0 * 3.14159265358979 * 100.0 * t));
+            lbr_ads131m08_frame_t fr = frame(ok2, cd, 0, true);
+            lbr_ads131m08_acc_add(&acc, &fr);
+        }
+        lbr_ads131m08_acc_fill(&acc, &cal, &ch);
+        double amp = fabs(out[0].v.f32) / fabs(lbr_ads131m08_microstrain(&cal, 0, 100000));
+        worst      = amp > worst ? amp : worst;
+    }
+    CHECK(worst < 0.6); /* a lone sample would reach up to 0.95 */
 }
 
 int main(void)
@@ -367,5 +498,7 @@ int main(void)
     RUN(test_strain);
     RUN(test_parse_zero);
     RUN(test_params);
+    RUN(test_common_mode);
+    RUN(test_average);
     TEST_MAIN_END();
 }

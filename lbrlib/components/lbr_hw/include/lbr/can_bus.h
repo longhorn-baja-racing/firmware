@@ -17,6 +17,7 @@
 
 typedef struct {
     uint32_t bitrate;      /* bit/s; must match every node on the bus */
+    uint16_t sp_permill;   /* sample point, 1/1000 of a bit (lbr/can_timing.h) */
     int      tx_gpio;      /* -1 = not configured (pins TBD) */
     int      rx_gpio;      /* -1 = not configured (pins TBD) */
     size_t   rx_queue_len; /* frames */
@@ -31,7 +32,7 @@ typedef struct {
 
 typedef enum {
     LBR_CAN_OK             = 0,
-    LBR_CAN_ERR_PINS_UNSET = -1, /* Kconfig GPIOs are still -1 (TBD) */
+    LBR_CAN_ERR_PINS_UNSET = -1, /* Kconfig GPIOs still -1 (TBD) or not usable on this chip */
     LBR_CAN_ERR_DRIVER     = -2,
     LBR_CAN_ERR_NO_MEM     = -3,
 } lbr_can_err_t;

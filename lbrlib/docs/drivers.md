@@ -14,10 +14,10 @@ configuration alone, with no C at all:
 3. set it in `idf.py menuconfig`, one `;`-separated entry per channel:
 
 ```text
-adc gpio=34 mv0=310 v0=0 mv1=2980 v1=100      two-point linear calibration (pedals, fuel sender)
-adc gpio=36 curve=ntc r25=10000 beta=3950     NTC thermistor
-pulse gpio=27 scale=60 stall_ms=1000          frequency x scale (engine or CVT speed)
-din gpio=4 active=low pull=up                 a switch
+adc gpio=1 mv0=310 v0=0 mv1=2980 v1=100       two-point linear calibration (pedals, fuel sender)
+adc gpio=2 curve=ntc r25=10000 beta=3950      NTC thermistor
+pulse gpio=4 scale=60 stall_ms=1000           frequency x scale (engine or CVT speed)
+din gpio=5 active=low pull=up                 a switch
 -                                             not fitted
 ```
 
@@ -108,7 +108,10 @@ value.
 - **Be quick.** `read()` runs once per sample period and must finish well inside it. Never wait
   on a bus without a timeout. Missed periods are counted as overruns.
 - **Allocate nothing.** State lives in your struct, declared `static` in `main.c`.
-- **Pins come from Kconfig**, defaulting to unset; refuse to start (`start()` < 0) while unset.
+- **Pins come from Kconfig**, defaulting to unset; refuse to start (`start()` < 0) while unset,
+  and check each one with `lbr_pin_ok(what, pin, flags)` (`lbr/board.h`) before touching it: it
+  refuses flash, PSRAM, and in-use USB pins for the chip the image is built for, warns on
+  strapping pins, and logs why (the shared I2C/SPI bus helpers check the bus pins already).
 - **Keep the math testable.** Put raw-to-unit conversions in plain functions with no ESP-IDF
   calls, so a host test can check them.
 

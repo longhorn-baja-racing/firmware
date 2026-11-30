@@ -1,5 +1,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lbr/board.h"
 #include "lbr/bus_esp.h"
 #include "lbr/part_mlx90614_esp.h"
 
@@ -30,9 +33,9 @@ static esp_err_t read_word(lbr_mlx90614_t *ir, uint8_t cmd, uint16_t *word)
     return lbr_mlx90614_word(mlx_addr(ir), cmd, rx, word) ? ESP_OK : ESP_ERR_INVALID_CRC;
 }
 
-static int mlx_start(void *self)
+/* The I2C device on the shared bus (once). 0, or -1. */
+static int dev_up(lbr_mlx90614_t *ir)
 {
-    lbr_mlx90614_t *ir = self;
     if (ir->sda_gpio < 0 || ir->scl_gpio < 0) {
         return -1; /* pins not set (menuconfig) */
     }
@@ -53,6 +56,58 @@ static int mlx_start(void *self)
             return -1;
         }
     }
+    return 0;
+}
+
+static void log_emissivity(const lbr_mlx90614_t *ir, uint16_t e)
+{
+    if (e == LBR_MLX90614_EMISSIVITY_FACTORY) {
+        ESP_LOGW(TAG,
+                 "0x%02x: emissivity is the factory 1.000: set it for the target on the bench "
+                 "(Melexis emissivity note), or the temperature reads low",
+                 mlx_addr(ir));
+    } else {
+        ESP_LOGI(TAG, "0x%02x: emissivity 0x%04x (%u/1000)", mlx_addr(ir), e,
+                 (unsigned)((e * 1000u + 32767u) / 65535u));
+    }
+}
+
+const char *lbr_mlx90614_probe(lbr_mlx90614_t *ir)
+{
+    uint16_t e     = 0;
+    bool     known = false;
+    if (dev_up(ir) == 0) {
+        /* SMBus and the EEPROM answer once the part is out of power-on reset;
+         * give it the 250 ms after boot it needs for valid output too. */
+        int64_t wait_us = (int64_t)LBR_MLX90614_VALID_AFTER_US - esp_timer_get_time();
+        if (wait_us > 0) {
+            vTaskDelay(pdMS_TO_TICKS((uint32_t)(wait_us / 1000) + 1));
+        }
+        for (int tries = 0; tries < 3 && !known; tries++) {
+            known = read_word(ir, LBR_MLX90614_CMD_EE_EMISSIVITY, &e) == ESP_OK;
+            if (!known) {
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        }
+    }
+    ir->probed    = known;
+    ir->boot_word = e;
+    if (known) {
+        log_emissivity(ir, e);
+    } else {
+        ESP_LOGE(TAG, "0x%02x: no answer at boot; emissivity unknown for this session",
+                 mlx_addr(ir));
+    }
+    lbr_mlx90614_params(known, e, ir->params, sizeof ir->params);
+    return ir->params;
+}
+
+static int mlx_start(void *self)
+{
+    lbr_mlx90614_t *ir = self;
+    if (dev_up(ir) != 0) {
+        return -1;
+    }
     /* Presence check with a PEC: read the emissivity (EEPROM 0x04) back. */
     uint16_t  e   = 0;
     esp_err_t err = read_word(ir, LBR_MLX90614_CMD_EE_EMISSIVITY, &e);
@@ -63,8 +118,12 @@ static int mlx_start(void *self)
     ir->emissivity = lbr_mlx90614_emissivity(e);
     ir->ready_us   = (uint64_t)esp_timer_get_time() + LBR_MLX90614_VALID_AFTER_US;
     ir->fails      = 0;
-    ESP_LOGI(TAG, "up at 0x%02x, emissivity 0x%04x (%u/1000)", mlx_addr(ir), e,
-             (unsigned)((e * 1000u + 32767u) / 65535u));
+    if (!ir->probed || e != ir->boot_word) {
+        ESP_LOGW(TAG, "0x%02x: emissivity 0x%04x now, not what this session's params record",
+                 mlx_addr(ir), e);
+        log_emissivity(ir, e);
+    }
+    ESP_LOGI(TAG, "up at 0x%02x", mlx_addr(ir));
     return 0;
 }
 

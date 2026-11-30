@@ -36,6 +36,10 @@ static void init(lbr_node *n)
 {
     lbr_bind(n, CORNER_SLOT_IMU, &lbr_ism330dhcx, &imu);
     lbr_bind(n, CORNER_SLOT_BRAKE, &lbr_mlx90614, &brake_ir);
+    /* The emissivity setting in every session config (sensor.<i>.params). */
+    if (n->sensors[CORNER_SLOT_BRAKE].driver == &lbr_mlx90614) {
+        n->sensors[CORNER_SLOT_BRAKE].params = lbr_mlx90614_probe(&brake_ir);
+    }
 }
 
 LBR_NODE_MAIN(&lbr_plan_corner[CONFIG_LBR_CORNER_POSITION], .init = init);

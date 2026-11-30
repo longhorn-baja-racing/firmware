@@ -2,11 +2,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -250,6 +253,31 @@ static void reboot_task(void *arg)
     esp_restart();
 }
 
+/* The staged image is this board's firmware: the same project (the Central
+ * app, not a sensor node's) and built for this chip. NULL, or why not. */
+static const char *image_mismatch(const esp_partition_t *part, char *why, size_t cap)
+{
+    esp_image_header_t    hdr;
+    esp_app_desc_t        incoming;
+    const esp_app_desc_t *running = esp_app_get_description();
+    if (esp_partition_read(part, 0, &hdr, sizeof hdr) != ESP_OK ||
+        esp_ota_get_partition_description(part, &incoming) != ESP_OK) {
+        snprintf(why, cap, "cannot read the image header");
+        return why;
+    }
+    if (hdr.chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID) {
+        snprintf(why, cap, "image is for chip id %u, this board is %u", (unsigned)hdr.chip_id,
+                 (unsigned)CONFIG_IDF_FIRMWARE_CHIP_ID);
+        return why;
+    }
+    if (strncmp(incoming.project_name, running->project_name, sizeof incoming.project_name) != 0) {
+        snprintf(why, cap, "image is %.32s, this board runs %.32s", incoming.project_name,
+                 running->project_name);
+        return why;
+    }
+    return NULL;
+}
+
 static esp_err_t h_ota(httpd_req_t *req)
 {
     static char buf[FILE_CHUNK];
@@ -273,8 +301,19 @@ static esp_err_t h_ota(httpd_req_t *req)
         }
         left -= (size_t)n;
     }
-    /* esp_ota_end validates the image (header, checksum, signature if on). */
-    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
+    /* esp_ota_end validates the image (header, checksum, signature if on);
+     * then it must be the Central's own firmware for this chip (the CAN path
+     * checks the same, update_esp.c) before it may boot. */
+    if (esp_ota_end(ota) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "image rejected");
+    }
+    char        why[96];
+    const char *bad = image_mismatch(part, why, sizeof why);
+    if (bad != NULL) {
+        ESP_LOGE(TAG, "OTA image refused: %s", bad);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, bad);
+    }
+    if (esp_ota_set_boot_partition(part) != ESP_OK) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "image rejected");
     }
     ESP_LOGW(TAG, "OTA image accepted into %s; restarting", part->label);

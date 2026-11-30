@@ -4,6 +4,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lbr/board.h"
 #include "lbr/bus_esp.h"
 #include "lbr/part_ism330dhcx_esp.h"
 
@@ -102,6 +103,9 @@ static int ism_start(void *self)
     if (imu->sclk_gpio < 0 || imu->mosi_gpio < 0 || imu->miso_gpio < 0 || imu->cs_gpio < 0) {
         return -1; /* pins not set (menuconfig) */
     }
+    if (!lbr_pin_ok("ISM330DHCX CS", imu->cs_gpio, LBR_PIN_OUTPUT)) {
+        return -1; /* not usable on this chip (logged); bus pins: lbr_spi_bus */
+    }
     if (imu->dev == NULL) {
         if (lbr_spi_bus(LBR_SPI_HOST, imu->sclk_gpio, imu->mosi_gpio, imu->miso_gpio, 64) !=
             ESP_OK) {
@@ -164,10 +168,17 @@ static int ism_start(void *self)
                  ctrl[2], ctrl[3]);
         return -1;
     }
+    uint8_t filt[3] = {0};
+    if (read_small(imu, LBR_ISM330DHCX_CTRL6_C, filt, sizeof filt) != ESP_OK ||
+        !lbr_ism330dhcx_filters_ok(filt)) {
+        ESP_LOGE(TAG, "filter setup did not read back (%02x %02x %02x)", filt[0], filt[1], filt[2]);
+        return -1;
+    }
     imu->ready_us = (uint64_t)esp_timer_get_time() + LBR_ISM330DHCX_TURN_ON_US;
     imu->stale    = 0;
     imu->fails    = 0;
-    ESP_LOGI(TAG, "up: +/-16 g, +/-2000 dps, 208 Hz");
+    ESP_LOGI(TAG, "up: +/-16 g, +/-2000 dps, %u Hz; low pass: accel 41.6 Hz, gyro 48 Hz",
+             LBR_ISM330DHCX_ODR_HZ);
     return 0;
 }
 

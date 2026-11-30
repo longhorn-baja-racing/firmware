@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lbr/board.h"
 #include "lbr/part_sx126x.h"
 #include "lora_radio_esp.h"
 
@@ -331,6 +332,10 @@ bool lora_radio_init(spi_device_handle_t spi, const lbr_lora_modem_t *m)
     if (CONFIG_LBR_LORA_BUSY_GPIO < 0) {
         ESP_LOGE(TAG, "SX126x needs CONFIG_LBR_LORA_BUSY_GPIO");
         return false;
+    }
+    if (!lbr_pin_ok("LoRa BUSY", CONFIG_LBR_LORA_BUSY_GPIO, 0) ||
+        !lbr_pin_ok("LoRa DIO1", CONFIG_LBR_LORA_DIO1_GPIO, LBR_PIN_OPTIONAL)) {
+        return false; /* not usable on this chip (logged) */
     }
     s_spi   = spi;
     s_modem = *m;

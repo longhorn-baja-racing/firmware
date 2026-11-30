@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "lbr/board.h"
 #include "lbr/bus_esp.h"
 #include "lbr/part_bno085_esp.h"
 
@@ -23,9 +24,13 @@
  * Reads ([DS] 1.3.1): a 4-byte read of the header, then a read of the whole
  * transfer (the hub repeats the header). A transfer longer than our buffer
  * is read in chunks and discarded (counted): the hub sends the rest of a cut
- * read behind a continuation header. The BNO085 stretches SCL while it has
- * nothing to send ([DS] 1.2.2.2), so the clock-stretch timeout is generous
- * and, without the H_INTN pin, read() takes at most two transfers per call.
+ * read behind a continuation header. Both reads are checked against the
+ * SHTP sequence (lbr_bno085_on_header).
+ *
+ * H_INTN is required: a transfer is read only while it is low, so no read
+ * waits in the clock stretching an idle hub does ([DS] 1.2.2.2: up to the
+ * next report, about 10 ms), which would hold the Central's 100 Hz sampling
+ * task. Each call also stops after READ_BUDGET_US.
  */
 
 static const char *TAG = "lbr_bno085";
@@ -37,10 +42,10 @@ static const char *TAG = "lbr_bno085";
 #define STALE_US         (3u * REPORT_US)
 #define RESET_TIMEOUT_US 1000000u /* t1 is 90 ms ([DS] 6.5.3) */
 #define REFEATURE_US     1000000u /* a report silent this long is enabled again */
-#define XFERS_WITH_INT   4        /* per read(), about 1.2 ms each at 400 kHz */
-#define XFERS_POLLED     2
-#define CHUNKS_PER_XFER  8  /* of an oversized transfer, per read() */
-#define ERRORS_TO_FAIL   50 /* failed transfers in a row (0.5 s) = the part stopped */
+#define XFERS_PER_READ   4        /* per read(), about 1.2 ms each at 400 kHz */
+#define READ_BUDGET_US   4000u    /* and no new transfer after this long in one read() */
+#define CHUNKS_PER_XFER  8        /* of an oversized transfer, per read() */
+#define ERRORS_TO_FAIL   50       /* failed transfers in a row (0.5 s) = the part stopped */
 
 enum { PHASE_RESET, PHASE_RUN };
 
@@ -103,6 +108,7 @@ static int read_transfer(lbr_bno085_esp_t *st, uint64_t now)
         !lbr_shtp_parse_header(hdr, &h)) {
         return -1;
     }
+    lbr_bno085_on_header(&st->hub, hdr); /* the header read uses a sequence number too */
     if (h.len == 0) {
         return 0;
     }
@@ -137,6 +143,18 @@ static int bno085_start(void *self)
     if (st->sda_gpio < 0 || st->scl_gpio < 0) {
         return -1; /* pins TBD (Kconfig): refuse to drive anything */
     }
+    if (st->int_gpio < 0) {
+        if (!st->int_warned) {
+            ESP_LOGE(TAG, "H_INTN pin not set (CONFIG_LBR_CENTRAL_IMU_INT_GPIO): required, so a "
+                          "read never waits for an idle hub; not started");
+            st->int_warned = true;
+        }
+        return -1;
+    }
+    if (!lbr_pin_ok("BNO085 H_INTN", st->int_gpio, 0) ||
+        !lbr_pin_ok("BNO085 NRST", st->rst_gpio, LBR_PIN_OUTPUT | LBR_PIN_OPTIONAL)) {
+        return -1; /* not usable on this chip (logged) */
+    }
     if (st->dev == NULL) {
         i2c_master_bus_handle_t   bus = lbr_i2c_bus(st->i2c_port, st->sda_gpio, st->scl_gpio);
         const i2c_device_config_t cfg = {
@@ -152,13 +170,11 @@ static int bno085_start(void *self)
         }
     }
     if (!st->pins_ready) {
-        if (st->int_gpio >= 0) {
-            const gpio_config_t in = {.pin_bit_mask = 1ull << st->int_gpio,
-                                      .mode         = GPIO_MODE_INPUT,
-                                      .pull_up_en   = GPIO_PULLUP_ENABLE};
-            if (gpio_config(&in) != ESP_OK) {
-                return -1;
-            }
+        const gpio_config_t in = {.pin_bit_mask = 1ull << st->int_gpio,
+                                  .mode         = GPIO_MODE_INPUT,
+                                  .pull_up_en   = GPIO_PULLUP_ENABLE};
+        if (gpio_config(&in) != ESP_OK) {
+            return -1;
         }
         if (st->rst_gpio >= 0) {
             const gpio_config_t out = {.pin_bit_mask = 1ull << st->rst_gpio,
@@ -194,10 +210,12 @@ static int bno085_read(void *self, lbr_channels *ch)
 {
     lbr_bno085_esp_t *st  = self;
     uint64_t          now = (uint64_t)esp_timer_get_time();
-    int               cap = st->int_gpio >= 0 ? XFERS_WITH_INT : XFERS_POLLED;
-    for (int k = 0; k < cap; k++) {
-        if (st->int_gpio >= 0 && gpio_get_level(st->int_gpio) != 0) {
+    for (int k = 0; k < XFERS_PER_READ; k++) {
+        if (gpio_get_level(st->int_gpio) != 0) {
             break; /* H_INTN high: nothing to read ([DS] 6.5.4) */
+        }
+        if (k > 0 && (uint64_t)esp_timer_get_time() - now > READ_BUDGET_US) {
+            break; /* the rest waits for the next period */
         }
         int rc = read_transfer(st, now);
         if (rc < 0) {

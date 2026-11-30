@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lbr/board.h"
 #include "lora_radio_esp.h"
 
 /*
@@ -88,9 +89,29 @@ static esp_err_t fifo_write(const uint8_t *data, size_t len)
     return spi_device_polling_transmit(s_spi, &t);
 }
 
+/* Write a register and read it back (under `mask`): false, with the register
+ * named in the log, if the SPI transfer fails or the radio holds another
+ * value (a wrong part, a bad bus, or a setting the radio does not take). */
+static bool reg_set(uint8_t reg, uint8_t val, uint8_t mask, const char *name)
+{
+    if (reg_write(reg, val) != ESP_OK) {
+        ESP_LOGE(TAG, "SX127x %s (0x%02x): SPI write failed", name, reg);
+        return false;
+    }
+    uint8_t got = reg_read(reg);
+    if ((got & mask) != (val & mask)) {
+        ESP_LOGE(TAG, "SX127x %s (0x%02x): wrote 0x%02x, reads back 0x%02x", name, reg, val, got);
+        return false;
+    }
+    return true;
+}
+
 bool lora_radio_init(spi_device_handle_t spi, const lbr_lora_modem_t *m)
 {
     s_spi = spi;
+    if (!lbr_pin_ok("LoRa DIO0", CONFIG_LBR_LORA_DIO0_GPIO, LBR_PIN_OPTIONAL)) {
+        return false; /* not usable on this chip (logged) */
+    }
     if (CONFIG_LBR_LORA_DIO0_GPIO >= 0) {
         gpio_set_direction(CONFIG_LBR_LORA_DIO0_GPIO, GPIO_MODE_INPUT);
     }
@@ -106,35 +127,52 @@ bool lora_radio_init(spi_device_handle_t spi, const lbr_lora_modem_t *m)
         ESP_LOGE(TAG, "SX127x not found (version 0x%02x)", version);
         return false;
     }
-    reg_write(REG_OP_MODE, MODE_LONG_RANGE | MODE_SLEEP);
+    /* LoRa mode can only be selected in sleep (RegOpMode bit 7). Bit 6
+     * (AccessSharedReg) and bit 3 (LowFrequencyModeOn) are left alone by the
+     * check: only LongRangeMode and the mode bits matter. */
+    if (!reg_set(REG_OP_MODE, MODE_LONG_RANGE | MODE_SLEEP, 0x87, "RegOpMode (LoRa sleep)")) {
+        return false;
+    }
 
-    uint64_t frf = ((uint64_t)CONFIG_LBR_LORA_FREQ_HZ << 19) / 32000000u;
-    reg_write(REG_FRF_MSB, (uint8_t)(frf >> 16));
-    reg_write(REG_FRF_MID, (uint8_t)(frf >> 8));
-    reg_write(REG_FRF_LSB, (uint8_t)frf);
-
-    uint8_t bw_code = m->bw_hz == 500000u ? 9 : m->bw_hz == 250000u ? 8 : 7;
-    reg_write(REG_MODEM_CONFIG_1, (uint8_t)((bw_code << 4) | (m->cr << 1)));
-    reg_write(REG_MODEM_CONFIG_2, (uint8_t)((m->sf << 4) | (m->crc ? 0x04 : 0x00)));
-    reg_write(REG_MODEM_CONFIG_3, (uint8_t)((lbr_lora_ldro(m) ? 0x08 : 0x00) | 0x04 /* AGC */));
-    reg_write(REG_PREAMBLE_MSB, (uint8_t)(m->preamble >> 8));
-    reg_write(REG_PREAMBLE_LSB, (uint8_t)m->preamble);
-    reg_write(REG_SYNC_WORD, CONFIG_LBR_LORA_SYNC_WORD);
+    uint64_t frf     = ((uint64_t)CONFIG_LBR_LORA_FREQ_HZ << 19) / 32000000u;
+    uint8_t  bw_code = m->bw_hz == 500000u ? 9 : m->bw_hz == 250000u ? 8 : 7;
+    bool     ok =
+        reg_set(REG_FRF_MSB, (uint8_t)(frf >> 16), 0xFF, "RegFrfMsb") &&
+        reg_set(REG_FRF_MID, (uint8_t)(frf >> 8), 0xFF, "RegFrfMid") &&
+        reg_set(REG_FRF_LSB, (uint8_t)frf, 0xFF, "RegFrfLsb") &&
+        reg_set(REG_MODEM_CONFIG_1, (uint8_t)((bw_code << 4) | (m->cr << 1)), 0xFF,
+                "RegModemConfig1 (BW, CR)") &&
+        reg_set(REG_MODEM_CONFIG_2, (uint8_t)((m->sf << 4) | (m->crc ? 0x04 : 0x00)), 0xFF,
+                "RegModemConfig2 (SF, CRC)") &&
+        reg_set(REG_MODEM_CONFIG_3, (uint8_t)((lbr_lora_ldro(m) ? 0x08 : 0x00) | 0x04 /* AGC */),
+                0x0C, "RegModemConfig3 (LDRO, AGC)") &&
+        reg_set(REG_PREAMBLE_MSB, (uint8_t)(m->preamble >> 8), 0xFF, "RegPreambleMsb") &&
+        reg_set(REG_PREAMBLE_LSB, (uint8_t)m->preamble, 0xFF, "RegPreambleLsb") &&
+        reg_set(REG_SYNC_WORD, CONFIG_LBR_LORA_SYNC_WORD, 0xFF, "RegSyncWord");
+    if (!ok) {
+        return false;
+    }
 
     /* PA_BOOST output; +20 dBm needs the high-power DAC setting. */
     int dbm = CONFIG_LBR_LORA_TX_DBM;
     if (dbm > 17) {
-        reg_write(REG_PA_DAC, 0x87);
-        reg_write(REG_PA_CONFIG, (uint8_t)(PA_BOOST | (dbm - 5)));
-        reg_write(REG_OCP, 0x20 | 0x12); /* 150 mA over-current trip */
+        ok = reg_set(REG_PA_DAC, 0x87, 0x07, "RegPaDac") &&
+             reg_set(REG_PA_CONFIG, (uint8_t)(PA_BOOST | (dbm - 5)), 0x8F, "RegPaConfig") &&
+             reg_set(REG_OCP, 0x20 | 0x12, 0x3F, "RegOcp"); /* 150 mA over-current trip */
     } else {
-        reg_write(REG_PA_DAC, 0x84);
-        reg_write(REG_PA_CONFIG, (uint8_t)(PA_BOOST | (dbm - 2)));
-        reg_write(REG_OCP, 0x20 | 0x0B); /* 100 mA over-current trip */
+        ok = reg_set(REG_PA_DAC, 0x84, 0x07, "RegPaDac") &&
+             reg_set(REG_PA_CONFIG, (uint8_t)(PA_BOOST | (dbm - 2)), 0x8F, "RegPaConfig") &&
+             reg_set(REG_OCP, 0x20 | 0x0B, 0x3F, "RegOcp"); /* 100 mA over-current trip */
     }
-    reg_write(REG_FIFO_TX_BASE, 0);
-    reg_write(REG_DIO_MAPPING_1, 0x40); /* DIO0 = TxDone */
-    reg_write(REG_OP_MODE, MODE_LONG_RANGE | MODE_STDBY);
+    ok = ok && reg_set(REG_FIFO_TX_BASE, 0, 0xFF, "RegFifoTxBaseAddr") &&
+         reg_set(REG_DIO_MAPPING_1, 0x40, 0xC0, "RegDioMapping1 (DIO0 = TxDone)") &&
+         reg_set(REG_OP_MODE, MODE_LONG_RANGE | MODE_STDBY, 0x87, "RegOpMode (LoRa standby)");
+    if (!ok) {
+        return false;
+    }
+    ESP_LOGI(TAG, "SX127x set up and read back: %lu Hz, SF%u, %lu Hz BW, CR 4/%u",
+             (unsigned long)CONFIG_LBR_LORA_FREQ_HZ, (unsigned)m->sf, (unsigned long)m->bw_hz,
+             (unsigned)(m->cr + 4u));
     return true;
 }
 

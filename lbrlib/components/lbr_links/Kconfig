@@ -59,32 +59,39 @@ menu "LBR live links (Central)"
 
         config LBR_LORA_SCLK_GPIO
             int "SPI SCLK GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
         config LBR_LORA_MOSI_GPIO
             int "SPI MOSI GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
         config LBR_LORA_MISO_GPIO
             int "SPI MISO GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
         config LBR_LORA_CS_GPIO
             int "SPI CS (NSS) GPIO"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
         config LBR_LORA_RST_GPIO
             int "Reset (NRESET) GPIO (-1 = not wired)"
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
         config LBR_LORA_DIO0_GPIO
             int "DIO0 GPIO (-1 = poll the IRQ register)"
             depends on LBR_LORA_RADIO_SX127X
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
         config LBR_LORA_BUSY_GPIO
             int "BUSY GPIO (required)"
             depends on LBR_LORA_RADIO_SX126X
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
@@ -95,6 +102,7 @@ menu "LBR live links (Central)"
         config LBR_LORA_DIO1_GPIO
             int "DIO1 (IRQ) GPIO (-1 = poll the IRQ register)"
             depends on LBR_LORA_RADIO_SX126X
+            range -1 28 if IDF_TARGET_ESP32C5
             range -1 48
             default -1
             help
