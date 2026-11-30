@@ -54,7 +54,7 @@ target_link_libraries(lbr_car_logic PUBLIC lbr_core)
 lbr_apply_warnings(lbr_car_logic)
 
 set(LBR_TESTS util protocol health can timebase logging sensors node plans transport gateway wlink cores
-    update value logic)
+    update value logic ads131m08 ism330dhcx mlx90614 sx126x bno085 ublox)
 foreach(name IN LISTS LBR_TESTS)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE lbr_core lbr_plans lbr_car_logic)

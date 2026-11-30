@@ -124,8 +124,9 @@ input.filter { width: 220px; }
 <section class="page" id="page-boards">
   <h2>Boards plugged in</h2>
   <p class="help">Every USB serial device that looks like a board. Dev boards with two USB-C ports:
-    use the one on the <b>USB-UART bridge</b> (often labeled COM or UART); the Central's USB link is
-    UART0 through that bridge. <b>Identify</b> asks the chip itself (it resets the board).</p>
+    use the one on the <b>USB-UART bridge</b> (often labeled COM or UART); the central_s3 bench
+    Central's USB link is UART0 through that bridge. The car's Central has one USB-C port, the C5's
+    own USB (Espressif USB-Serial/JTAG). <b>Identify</b> asks the chip itself (it resets the board).</p>
   <table><thead><tr><th>Port</th><th>Adapter</th><th>Chip</th><th>Flash / PSRAM</th><th></th></tr></thead>
     <tbody id="ports"></tbody></table>
   <p class="help" id="noports" style="display:none">No boards found. Plug one in (a data cable, not a

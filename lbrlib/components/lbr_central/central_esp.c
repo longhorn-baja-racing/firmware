@@ -443,6 +443,9 @@ static void bind_slots(void)
                     .rx_gpio  = CONFIG_LBR_GPS_RX_GPIO,
                     .tx_gpio  = CONFIG_LBR_GPS_TX_GPIO,
                     .baud     = CONFIG_LBR_GPS_BAUD,
+#if CONFIG_LBR_GPS_UBLOX_CONFIG
+                    .ublox_config = true,
+#endif
                 };
                 lbr_sensor_gps_nmea(&s_sensors[i], "gps_nmea", slot->signals, slot->n_signals,
                                     &gps);

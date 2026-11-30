@@ -34,14 +34,30 @@ Set per node with `idf.py menuconfig` or in that node's `sdkconfig.defaults` onc
 | CAN (TWAI) | `CONFIG_LBR_CAN_TX_GPIO`, `CONFIG_LBR_CAN_RX_GPIO` (MCP2562FD STBY tied low: no setting) | the eight CAN nodes |
 | microSD over SPI | `CONFIG_LBR_SD_SPI_{MOSI,MISO,SCLK,CS}_GPIO`, `CONFIG_LBR_SD_CD_GPIO` | central |
 | microSD over SDMMC | `CONFIG_LBR_SD_BUS_SDMMC`, `CONFIG_LBR_SD_SDMMC_4BIT` | alternative (classic ESP32 slot-1 pins) |
-| LoRa (SX127x today, SPI) | `CONFIG_LBR_LORA_{SCLK,MOSI,MISO,CS,RST,DIO0}_GPIO` | central (on the C5 it shares the SD card's SPI bus: SCLK/MOSI/MISO must equal the SD pins, or LoRa start fails; own CS). The board's SX1262 needs a new driver (BUSY and DIO1 instead of DIO0) |
-| USB serial | UART0 through the module's USB-UART bridge (or the C5's USB serial) | central |
-| GPS (NMEA) | `CONFIG_LBR_GPS_{UART_NUM,RX_GPIO,TX_GPIO,BAUD}` | central |
+| LoRa (SPI; radio choice SX1262 (default) or SX127x) | `CONFIG_LBR_LORA_{SCLK,MOSI,MISO,CS,RST}_GPIO`; SX1262: `CONFIG_LBR_LORA_BUSY_GPIO` (required), `CONFIG_LBR_LORA_DIO1_GPIO` (optional, else the IRQ is polled over SPI), `CONFIG_LBR_LORA_TCXO_*` (DIO3 TCXO voltage or none), `CONFIG_LBR_LORA_DIO2_RF_SWITCH`, `CONFIG_LBR_LORA_SX126X_DCDC`; SX127x: `CONFIG_LBR_LORA_DIO0_GPIO` | central (on the C5 it shares the SD card's SPI bus: SCLK/MOSI/MISO must equal the SD pins, own CS; the radio never holds the bus while BUSY is high). TX power up to +22 dBm on the SX1262, +20 on the SX127x |
+| USB serial | `CONFIG_LBR_USB_LINK_*`: the C5's built-in USB-Serial-JTAG on GPIO 13/14 (the car; the console too) or UART0 through a bridge chip (`central_s3` bench board; `CONFIG_LBR_USB_BAUD`) | central |
+| GPS (NMEA) | `CONFIG_LBR_GPS_{UART_NUM,RX_GPIO,TX_GPIO,BAUD}`, `CONFIG_LBR_GPS_UBLOX_CONFIG` (u-blox M10 setup at boot; needs the TX pin) | central |
+| Chassis IMU (BNO085, I2C0 400 kHz) | `CONFIG_LBR_CENTRAL_IMU_{SDA,SCL,INT,RST}_GPIO`, `CONFIG_LBR_CENTRAL_IMU_ADDR` (0x4A/0x4B), orientation report choice | central |
+| Wheel hub IMU (ISM330DHCX, SPI2) | `CONFIG_LBR_CORNER_IMU_SPI_{SCLK,MOSI,MISO,CS}_GPIO` | corner |
+| IR thermometer (MLX90614, I2C0 100 kHz) | `CONFIG_LBR_CORNER_IR_{SDA,SCL}_GPIO`, `_ADDR`; `CONFIG_LBR_POWERTRAIN_IR_{SDA,SCL}_GPIO`, `_ADDR` | corner (brake), powertrain (CVT) |
+| Strain ADC (ADS131M08, SPI2 mode 1, 4 MHz) | `CONFIG_LBR_STRESS_ADC_{SCLK,MOSI,MISO,CS}_GPIO`, `_DRDY_GPIO` and `_SYNC_RST_GPIO` (optional; tie SYNC/RESET high if unwired) | stress |
 | On-chip ADC / pulse / digital inputs | `CONFIG_LBR_IO_<SLOT>` input specs (pins inside the spec, see [`sensors.md`](sensors.md)) | powertrain (speeds, fuel flow), driver_input, corner (wheel speed, shock), cockpit battery |
-| Sensor buses (I2C/SPI parts) | per driver, when the drivers are written | IMUs, strain ADC, IR thermometers |
+
+Every pin is a menuconfig setting under the node's own menu (`car/nodes/<app>/main/Kconfig.projbuild`)
+or LBRLib's, all -1 until the schematics confirm them. I2C lines need external 3.3 V pull-ups
+(2..4.7 kOhm); the ESP's internal ones are too weak.
 
 `dev/ci/sdkconfig.linkcheck` contains placeholder pins used only so CI can link every
 hardware path. It is **not** a pin map.
+
+## Pit LoRa receiver
+
+`car/nodes/pit` runs on a Heltec WiFi LoRa 32 V3 (ESP32-S3 + SX1262, V3/V3.2 only: V4 adds an
+external PA). Its wiring is fixed by the vendor board and set in its `sdkconfig.defaults`: NSS 8,
+SCK 9, MOSI 10, MISO 11, RST 12, BUSY 13, DIO1 14, TCXO on DIO3 at 1.8 V, DIO2 RF switch,
+DC-DC. Vext (GPIO 36) powers only the OLED and header and is not used. It forwards every LoRa
+packet unchanged over its USB port (the board's CP2102, UART0) and prints a status line once a
+second. Its radio settings (frequency, SF, BW, CR, sync word) must match the Central's.
 
 ## Wireless
 
@@ -109,9 +125,18 @@ link"). Every other node is on CAN only.
       chain order; MCP2562FD VIO at 3.3 V and STBY low
 - [ ] the wheel hub harness: flex life over the suspension travel, connector sealing, and
       shielding near the brakes
-- [ ] SD card-detect, SX1262 reset/BUSY/DIO1 wiring, power control of radios and sensors
+- [ ] SD card-detect, SX1262 reset/BUSY/DIO1 wiring, power control of radios and sensors; the
+      SX1262 module's TCXO (DIO3, which voltage), RF switch (DIO2), and DC-DC inductor
 - [ ] the spark plug pickup's conditioning circuit; pull-ups on the hall and flow sensor outputs
-- [ ] MAX-M10S at 10 Hz and at least 38400 baud, kept across power cycles (V_BCKP)
+- [ ] MAX-M10S reaches 10 Hz at 115200 after a cold boot without V_BCKP (the Central sets it up
+      at every boot; its RX must be wired to the Central's GPS TX pin)
+- [ ] BNO085: PS0/PS1 to GND for I2C, BOOTN pulled up, H_INTN to a GPIO; H_INTN serviced fast
+      enough at 100 Hz (the datasheet wants it within about 10 ms: watch the driver's sequence
+      error and gap counters; if they climb, move the reads to an H_INTN interrupt task)
+- [ ] ADS131M08 input common mode: at gains of 8 and above both inputs must stay at or below
+      AVDD - 1.8 V (datasheet 6.3), so excite the bridges at about 2.5 V or less, or use gain 4
+      or below; consider REFIN from the excitation (ratiometric) and an RC anti-alias filter
+- [ ] ISM330DHCX INT1 left open or pulled down at power-on (never pulled up)
 - [ ] the Central's shared SPI bus (SD card + LoRa radio on the ESP32-C5's one SPI host)
 - [ ] brownout threshold vs the vehicle supply (brownout resets are reported next boot)
 - [ ] 5 GHz range from the cockpit to the Central, on the car, and the 2.4 GHz fallback

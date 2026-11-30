@@ -1,0 +1,5 @@
+# CI overlay: the SX127x LoRa radio instead of the default SX1262, applied on
+# top of sdkconfig.linkcheck for one Central build so the SX127x path keeps
+# compiling and linking. NOT a pin map and never flashed.
+CONFIG_LBR_LORA_RADIO_SX127X=y
+CONFIG_LBR_LORA_TX_DBM=20

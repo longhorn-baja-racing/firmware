@@ -43,7 +43,8 @@ carrying an ESP32-C5-WROOM-1 module.
 - CAN transceiver MCP2562FD
 - microSD breakout (SPI): the authoritative log
 - Chassis IMU, BNO085 (orientation for "which way the car is facing", plus acceleration and rotation rate)
-- GPS, u-blox MAX-M10S (UART, NMEA): position, speed, course. It starts at 9600 baud and 1 Hz; the firmware wants 10 Hz, which needs at least 38400 baud, and the module keeps settings only with backup power (V_BCKP)
+- GPS, u-blox MAX-M10S (UART, NMEA): position, speed, course. It starts at 9600 baud and 1 Hz; the firmware switches it to 115200 baud and 10 Hz at every boot, so wire the module's RX to the Central's GPS TX pin. V_BCKP (backup supply) is optional: it only shortens re-acquisition
+- USB-C to the module's native USB (GPIO 13/14): the laptop link, the console, and flashing. No USB-UART chip needed
 - LoRa transmitter, SX1262 915 MHz (SPI, shares the SD card's bus: the C5 has one SPI host)
 - 5 GHz WiFi access point for the cockpit and the pit, BLE, USB
 - Owns system time sync on CAN; logs every CAN frame
@@ -65,6 +66,7 @@ carrying an ESP32-C5-WROOM-1 module.
 - CAN transceiver MCP2562FD
 - 8-channel 24-bit ADC ADS131M08 (SPI) with an 8.192 MHz clock oscillator
 - 8 strain gauges, each with bridge completion resistors on the PCB (0.1 %, low drift). The ADS131M08 has only an internal 1.2 V reference, so the bridge excitation must be a precision supply
+- **Input common mode:** at gains of 8 and above both ADC inputs must stay at or below AVDD - 1.8 V (1.5 V at 3.3 V; datasheet 6.3). A bridge excited at 3.3 V sits at about 1.65 V, so excite the bridges at about 2.5 V or less (or bias them lower, or use gain 4 or below). Optional: a divider of the excitation into REFIN makes the reading ratiometric (needs a firmware change). An RC anti-alias filter per input is recommended (the ADC runs at 250 samples/s, read at 100 Hz)
 
 ### Cockpit Controller, the "Dashboard" PCB (ESP32-C5-WROOM-1-N8R8, own battery, not on CAN)
 - SPI display, 2 buttons, 2 status LEDs
@@ -72,7 +74,7 @@ carrying an ESP32-C5-WROOM-1 module.
 - Receives data from the Central Controller over 5 GHz WiFi
 
 ### Pit / base station
-- Heltec WiFi LoRa 32 V3 (SX1262, 915 MHz): receives the LoRa telemetry and forwards it to the pit laptop over USB (firmware **TBD**)
+- Heltec WiFi LoRa 32 V3 (SX1262, 915 MHz; V3/V3.2, not V4): receives the LoRa telemetry and forwards it to the pit laptop over USB (`car/nodes/pit`)
 
 ## 5. Topology
 
@@ -190,7 +192,7 @@ What the firmware does today (`lbrlib/components/wlink`, exercised by the simula
 ## 9. LoRa telemetry
 
 - LoRa bandwidth is very low (a few kbit/s at most), so only a summary is sent off-car (RPM, speeds, temps, fuel flow, GPS, cockpit battery, faults: the `[lora]` list in `car/catalog.toml`). Full-rate data is logged on the car.
-- Radio: SX1262 on the Central, Heltec WiFi LoRa 32 V3 (also SX1262) in the pit, 915 MHz. The firmware's LoRa driver today speaks the older SX127x radios; an SX1262 driver and the pit receiver firmware are **TBD**.
+- Radio: SX1262 on the Central, Heltec WiFi LoRa 32 V3 (also SX1262) in the pit, 915 MHz, up to +22 dBm. The pit receiver (`car/nodes/pit`) forwards every packet to the laptop over USB. Both ends must use the same frequency, SF, BW, CR, and sync word. Tell the firmware whether the Central's SX1262 module has a TCXO on DIO3 (and its voltage), an RF switch on DIO2, and the DC-DC inductor.
 
 ## 10. Sensor count summary
 
@@ -206,9 +208,9 @@ What the firmware does today (`lbrlib/components/wlink`, exercised by the simula
 ## 11. Still TBD
 
 - Pin assignments on each PCB (schematics)
-- Calibration and scaling of every sensor
-- Part drivers in the firmware: ISM330DHCX, MLX90614, BNO085, ADS131M08, SX1262, the cockpit display; and the pit receiver firmware for the Heltec
+- Calibration and scaling of every sensor. At calibration also: confirm the BNO085's axes against the car (the dashboard assumes X forward, Y left, Z up), set each MLX90614's emissivity on the bench, and record the strain zero offsets
+- Hardware bring-up of the part drivers (ISM330DHCX, MLX90614, BNO085, ADS131M08, SX1262; written and host-tested, not yet run on hardware) and the cockpit display driver
 - Connector part (keyed 4-pin), fuses, and the wheel hub harness (flex cable, strain relief, sealing)
 - Cockpit battery capacity (an OEM-built rigid pack, charged off the car)
-- GPS antenna placement and the MAX-M10S backup supply
+- GPS antenna placement
 - Fuel flow sensor part (gasoline rated, low flow, low restriction) and tech inspection's view of B.6.6.5

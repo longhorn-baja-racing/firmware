@@ -113,8 +113,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [central, powertrain, driver_input, stress, cockpit, corner]
+        node: [central, powertrain, driver_input, stress, cockpit, corner, pit]
         variant: [default, linkcheck]
+        include:
+          # The SX127x LoRa radio (the default is the SX1262), so both radio
+          # paths keep compiling and linking.
+          - node: central
+            variant: linkcheck-sx127x
     steps:
       - uses: actions/checkout@v4
       - name: Build with warnings as errors
@@ -125,6 +130,8 @@ jobs:
           if [ "${{ matrix.variant }}" = linkcheck ]; then
             # Placeholder pins so every hardware path is compiled and linked.
             extra="-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/ci/sdkconfig.linkcheck"
+          elif [ "${{ matrix.variant }}" = linkcheck-sx127x ]; then
+            extra="-DLBR_SDKCONFIG_EXTRA=$GITHUB_WORKSPACE/dev/ci/sdkconfig.linkcheck;$GITHUB_WORKSPACE/dev/ci/sdkconfig.sx127x"
           fi
           cd car/nodes/${{ matrix.node }}
           idf.py -B build $extra build

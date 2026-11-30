@@ -292,6 +292,10 @@ data`), `FILE_END` (0x12: `bytes u32, crc32 u32, name`).
   `lbrlib/components/lbr_core/include/lbr/lora_policy.h`). Downsampling happens here only; the SD log
   keeps everything.
 - **BLE** is read-only GATT (status and version text), no stream.
+- **The pit LoRa receiver** (`car/nodes/pit`) forwards each LoRa packet unchanged (link 0, the
+  Central's LoRa seq) over its USB serial port in the byte-stream framing (COBS + `0x00`).
+  Between packets it writes plain text status lines, each ended by `0x00`; receivers reject them
+  as non-packet frames (`lbr_decode.py serial` prints them).
 
 A gap in the per-link `seq` at the receiver means packets lost in transit; packets the Central
 could not enqueue are counted in its heartbeat (`transport_error_count`). Over WiFi (UDP) packets

@@ -72,8 +72,10 @@ USB_KINDS = {
 
 
 def classify_port(vid, description=""):
-    """What kind of USB serial adapter this is, and whether the Central's USB
-    link (UART0, through a bridge) can be on it."""
+    """What kind of USB serial adapter this is, and whether it is a USB-UART
+    bridge. The central_s3 bench board's USB link is UART0 through its bridge;
+    the car's Central (CONFIG_LBR_USB_LINK_USB_SERIAL_JTAG) and the native
+    port of any dev board show up as Espressif USB-Serial/JTAG (0x303A)."""
     kind = USB_KINDS.get(vid)
     if kind is None:
         return {"kind": description or "USB serial device", "uart_bridge": None}

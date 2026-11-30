@@ -5,6 +5,7 @@
   the nine CAN nodes       over CAN, through the Central  (lbr_deploy.py can ...)
   any board, first time    USB cable to that board        (lbr_deploy.py usb ...)
   bench boards             USB (central_s3: the Central on an ESP32-S3 dev board)
+  pit (LoRa receiver)      USB cable to the Heltec WiFi LoRa 32 V3 (never on the car)
 
 The same steps in a browser: python3 dev/tools/lbr_bench.py
 
@@ -65,6 +66,7 @@ TARGETS = {
     "corner_br":    ("corner", "br", "ESP32-C5-WROOM-1-N8R8", "can"),
     "cockpit":      ("cockpit", None, "ESP32-C5-WROOM-1-N8R8", "usb"),
     "central_s3":   ("central", None, "ESP32-S3 bench", "usb"),
+    "pit":          ("pit", None, "Heltec WiFi LoRa 32 V3", "usb"),
 }
 CAN_TARGETS = [t for t, v in TARGETS.items() if v[3] == "can"]
 
@@ -73,7 +75,9 @@ CAN_TARGETS = [t for t, v in TARGETS.items() if v[3] == "can"]
 BENCH = {
     "central_s3": ("esp32s3", os.path.join(HERE, "bench", "central_s3.defaults")),
 }
-CAR_TARGETS = [t for t in TARGETS if t not in BENCH]
+# Pit-side boards: built and flashed like the others, but never on the car.
+PIT = {"pit"}
+CAR_TARGETS = [t for t in TARGETS if t not in BENCH and t not in PIT]
 
 CHUNK = 448        # image bytes per DATA line (LBR_UPD_LINE_DATA_MAX)
 FRAME_BYTES = 7    # image bytes per CAN frame
@@ -345,6 +349,10 @@ def cmd_usb(args):
         # Everything the Central writes on USB is a binary packet: idf.py monitor shows noise.
         watch = "python3 dev/tools/lbr_decode.py serial %s   (or the Health page of lbr_bench.py)" \
             % args.port
+    elif TARGETS[t][0] == "pit":
+        # The pit receiver forwards LoRa packets in the same framing, plus text statistics lines.
+        watch = "python3 dev/tools/lbr_decode.py serial %s   (LoRa packets and receiver statistics)" \
+            % args.port
     else:
         watch = "idf.py -C %s -B %s -p %s monitor" % (*target_paths(t)[:2], args.port)
     print("\nDONE: %s now runs %s (hash %s). Watch it boot with:\n  %s" % (t, img.version, img.hash,
@@ -487,7 +495,8 @@ def main():
     for name in ("status", "can"):
         p = sub.add_parser(name)
         p.add_argument("--port", required=True)
-        p.add_argument("--baud", type=int, default=921600)
+        p.add_argument("--baud", type=int, default=921600,
+                       help="UART0 boards (central_s3); the car Central's native USB ignores it")
         if name == "can":
             p.add_argument("targets", nargs="*", metavar="TARGET")
             p.add_argument("--force", action="store_true", help="send even if already up to date")

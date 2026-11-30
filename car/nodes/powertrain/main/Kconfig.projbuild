@@ -1,0 +1,34 @@
+menu "LBR powertrain node"
+
+    menu "CVT temperature (MLX90614 on I2C/SMBus)"
+
+        config LBR_POWERTRAIN_IR_SDA_GPIO
+            int "I2C SDA GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the MLX90614 SDA pin, from the Powertrain
+                Controller schematic. The bus runs at 100 kHz (the part's
+                SMBus limit) with the internal pull-ups on; fit external
+                pull-ups to 3.3 V on the board. -1 = not set, and TEMP_CVT
+                reports SENSOR_FAULT.
+
+        config LBR_POWERTRAIN_IR_SCL_GPIO
+            int "I2C SCL GPIO"
+            range -1 48
+            default -1
+            help
+                GPIO wired to the MLX90614 SCL pin. -1 = not set.
+
+        config LBR_POWERTRAIN_IR_ADDR
+            hex "SMBus address"
+            range 0x01 0x7F
+            default 0x5A
+            help
+                7-bit SMBus address of the MLX90614 (factory default 0x5A).
+                Change it only if the part's EEPROM address was reprogrammed
+                on the bench; firmware never writes the EEPROM.
+
+    endmenu
+
+endmenu

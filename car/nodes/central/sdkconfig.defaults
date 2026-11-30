@@ -40,3 +40,10 @@ CONFIG_HTTPD_MAX_URI_LEN=64
 # (central_esp.c), about 2 KB of stack on top of the caller's, including in
 # lwIP's own thread (the DHCP server logs each client that joins).
 CONFIG_LWIP_TCPIP_TASK_STACK_SIZE=4096
+
+# USB-C on the C5 module's native USB (GPIO 13/14, DAQ-WIRING.md): the USB link
+# (CONFIG_LBR_USB_LINK_USB_SERIAL_JTAG, the default on this chip) and the console
+# on the same port, so boot and panic messages arrive where the host listens.
+# The central_s3 bench overlay moves both back to UART0.
+CONFIG_LBR_USB_LINK_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
